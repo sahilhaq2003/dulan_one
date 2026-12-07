@@ -24,7 +24,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try { setMe((await api<{ data: Me }>('/auth/me')).data); } catch { setMe(null); }
   }, []);
   useEffect(() => {
-    (async () => { if (await refreshSession()) await reload(); setLoading(false); })();
+    // Always leave the loading state, even if the API is unreachable (network/TLS error).
+    (async () => {
+      try { if (await refreshSession()) await reload(); } catch { setMe(null); } finally { setLoading(false); }
+    })();
   }, [reload]);
   const login = useCallback(async (email: string, password: string, otp?: string) => {
     const r = await post<{ accessToken?: string; mfaRequired?: boolean }>('/auth/login', { email, password, otp });
