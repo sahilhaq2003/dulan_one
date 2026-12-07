@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
-# Build and deploy Dulan One 2.0 on the HostArmada (cPanel / CloudLinux) server.
-# Runs ON the server, from the git checkout. GitHub Actions triggers it over SSH
+# Deploy Dulan One 2.0 on the HostArmada (cPanel / CloudLinux) server.
+# GitHub Actions builds the artifact and sends it over SSH; the server only
+# installs dependencies, migrates, seeds, publishes and restarts. It can also
+# be run ON the server from the git checkout after an artifact has been uploaded.
+# GitHub Actions triggers it over SSH
 # with a deploy-only key; it can also be run by hand:
 #
 #   bash ~/repositories/dulan_one/scripts/deploy-hostarmada.sh
@@ -16,6 +19,30 @@
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
+receive_artifact() {
+  local runtime="${DULAN_RUNTIME:-$HOME/dulan-one-v2}"
+  local incoming="$runtime/incoming"
+  local artifact="$incoming/deploy-artifact.tgz"
+  local temporary="$artifact.$$"
+  local entry
+
+  mkdir -p "$incoming"
+  umask 077
+  trap 'rm -f "$temporary"' EXIT
+  cat > "$temporary"
+  [ -s "$temporary" ] || { echo "Empty deploy artifact." >&2; exit 6; }
+  tar -tzf "$temporary" >/dev/null
+  while IFS= read -r entry; do
+    case "$entry" in
+      REVISION|backend/dist|backend/dist/*|backend/node_modules/.prisma/client|backend/node_modules/.prisma/client/*|frontend/dist|frontend/dist/*) ;;
+      *) echo "Unexpected path in deploy artifact: $entry" >&2; exit 6 ;;
+    esac
+  done < <(tar -tzf "$temporary")
+  mv -f "$temporary" "$artifact"
+  trap - EXIT
+  echo "Deploy artifact received."
+}
+
 # Everything lives in main() so bash parses the whole script before the
 # `git reset` below can change this file on disk.
 main() {
@@ -26,6 +53,7 @@ main() {
   local WEB_ORIGIN="${DULAN_WEB_ORIGIN:-https://dp1.dulanprogiciel.studio}"
   local BRANCH="${DULAN_BRANCH:-main}"
   local LOCK="$RUNTIME/deploy.lock"
+  local ARTIFACT="$RUNTIME/incoming/deploy-artifact.tgz"
 
   log() { printf '\n[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
 
@@ -39,24 +67,32 @@ main() {
   git reset --quiet --hard "origin/$BRANCH"
   git log --oneline -1
 
-  log "Installing dependencies"
-  npm ci --no-audit --no-fund --loglevel=error
+  [ -s "$ARTIFACT" ] || { echo "Missing deploy artifact: $ARTIFACT" >&2; exit 6; }
+  local artifact_revision
+  artifact_revision="$(tar -xOzf "$ARTIFACT" REVISION | tr -d '\r\n')"
+  [ "$artifact_revision" = "$(git rev-parse HEAD)" ] \
+    || { echo "Deploy artifact revision does not match the checkout." >&2; exit 6; }
+
+  log "Installing dependencies with lifecycle scripts disabled"
+  npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+
+  log "Installing Prisma engines"
+  UV_THREADPOOL_SIZE=1 NODE_OPTIONS="--v8-pool-size=1" \
+    node backend/node_modules/@prisma/engines/scripts/postinstall.js
+
+  log "Extracting prebuilt API, web app and Prisma client"
+  tar -xzf "$ARTIFACT" --no-same-owner --no-same-permissions -C "$REPO"
 
   export DOTENV_CONFIG_PATH="$RUNTIME/.env"
   DATABASE_URL="$(grep -E '^DATABASE_URL=' "$RUNTIME/.env" | head -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//')"
   export DATABASE_URL
 
-  log "Database: generate client + apply migrations"
-  (cd backend && npx prisma generate >/dev/null && npx prisma migrate deploy)
-
-  log "Building API"
-  npm run build:fast -w @dulan/backend --silent
+  log "Database: apply migrations"
+  (cd backend && UV_THREADPOOL_SIZE=1 NODE_OPTIONS="--v8-pool-size=1" \
+    node node_modules/prisma/build/index.js migrate deploy)
 
   log "Seeding reference data (idempotent: adds only what is missing)"
   (cd backend && node dist/seed/seed.js)
-
-  log "Building web app (base $BASE_PATH, API $API_ORIGIN)"
-  (cd frontend && VITE_BASE="$BASE_PATH" VITE_API_ORIGIN="$API_ORIGIN" npx vite build --logLevel warn)
 
   log "Publishing web app to $RUNTIME/web/public"
   mkdir -p "$RUNTIME/web/public" "$RUNTIME/web/tmp"
@@ -81,5 +117,17 @@ main() {
   log "Deploy complete: API healthy at $API_ORIGIN, web app at $WEB_ORIGIN$BASE_PATH"
 }
 
-main "$@"
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  upload) receive_artifact; exit 0 ;;
+  deploy) ;;
+  *)
+    case "${1:-deploy}" in
+      upload) receive_artifact; exit 0 ;;
+      deploy) ;;
+      *) echo "Usage: $0 [upload|deploy]" >&2; exit 64 ;;
+    esac
+    ;;
+esac
+
+main
 exit $?

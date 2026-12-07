@@ -33,6 +33,26 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build production artifact
+        env:
+          VITE_BASE: /
+          VITE_API_ORIGIN: https://dp1-api.dulanprogiciel.studio
+        run: |
+          npm ci --no-audit --no-fund
+          npm run prisma:generate -w @dulan/backend
+          npm run build:fast -w @dulan/backend
+          (cd frontend && npx vite build --logLevel warn)
+          printf '%s\n' "$GITHUB_SHA" > REVISION
+          tar -czf deploy-artifact.tgz \
+            REVISION \
+            backend/dist \
+            backend/node_modules/.prisma/client \
+            frontend/dist
       - name: Deploy over SSH
         env:
           SSH_KEY: ${{ secrets.HOSTARMADA_SSH_KEY }}
@@ -45,6 +65,7 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           # The server restricts this key to running scripts/deploy-hostarmada.sh only.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER@$HOST" upload < deploy-artifact.tgz
           ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER@$HOST" deploy
       - name: Remove key
         if: always()

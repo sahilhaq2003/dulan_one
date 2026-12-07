@@ -12,7 +12,11 @@
 // =============================================================================
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  // GitHub Actions builds the deploy artifact. Include the CloudLinux targets
+  // used by cPanel so the server never has to generate a client under its
+  // restrictive process and memory limits.
+  binaryTargets = ["native", "rhel-openssl-1.0.x", "rhel-openssl-1.1.x", "rhel-openssl-3.0.x"]
 }
 
 datasource db {
