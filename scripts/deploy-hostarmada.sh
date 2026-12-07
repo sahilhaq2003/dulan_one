@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
 # Deploy Dulan One 2.0 on the HostArmada (cPanel / CloudLinux) server.
-# GitHub Actions builds the artifact and sends it over SSH; the server only
-# installs dependencies, migrates, seeds, publishes and restarts. It can also
+# GitHub Actions builds the artifact (scripts/build-hostarmada-artifact.sh,
+# including node_modules) and sends it over SSH; the server never runs npm. It only
+# extracts, migrates, seeds, publishes and restarts. It can also
 # be run ON the server from the git checkout after an artifact has been uploaded.
 # GitHub Actions triggers it over SSH
 # with a deploy-only key; it can also be run by hand:
@@ -34,7 +35,7 @@ receive_artifact() {
   tar -tzf "$temporary" >/dev/null
   while IFS= read -r entry; do
     case "$entry" in
-      REVISION|backend/dist|backend/dist/*|backend/node_modules/.prisma/client|backend/node_modules/.prisma/client/*|frontend/dist|frontend/dist/*) ;;
+      REVISION|backend/dist|backend/dist/*|backend/node_modules|backend/node_modules/*|frontend/dist|frontend/dist/*) ;;
       *) echo "Unexpected path in deploy artifact: $entry" >&2; exit 6 ;;
     esac
   done < <(tar -tzf "$temporary")
@@ -73,23 +74,23 @@ main() {
   [ "$artifact_revision" = "$(git rev-parse HEAD)" ] \
     || { echo "Deploy artifact revision does not match the checkout." >&2; exit 6; }
 
-  log "Installing dependencies with lifecycle scripts disabled"
-  npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
-
-  log "Installing Prisma engines"
-  UV_THREADPOOL_SIZE=1 NODE_OPTIONS="--v8-pool-size=1" \
-    node backend/node_modules/@prisma/engines/scripts/postinstall.js
-
-  log "Extracting prebuilt API, web app and Prisma client"
+  # No npm on the server: the account runs under CloudLinux LVE limits
+  # (NPROC, PMEM, IO; https://docs.cloudlinux.com/cloudlinuxos/limits/) and
+  # `npm ci` goes over them and is killed. CI ships a ready backend/node_modules
+  # with production dependencies, the Prisma CLI and the RHEL engines.
+  log "Extracting prebuilt API, dependencies and web app"
+  rm -rf backend/dist backend/node_modules frontend/dist
   tar -xzf "$ARTIFACT" --no-same-owner --no-same-permissions -C "$REPO"
+  # Keep Node and the Prisma engines to a few threads so they stay under NPROC.
+  export UV_THREADPOOL_SIZE=2 NODE_OPTIONS="--v8-pool-size=2"
+  export PRISMA_HIDE_UPDATE_MESSAGE=1 CHECKPOINT_DISABLE=1
 
   export DOTENV_CONFIG_PATH="$RUNTIME/.env"
   DATABASE_URL="$(grep -E '^DATABASE_URL=' "$RUNTIME/.env" | head -1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//')"
   export DATABASE_URL
 
   log "Database: apply migrations"
-  (cd backend && UV_THREADPOOL_SIZE=1 NODE_OPTIONS="--v8-pool-size=1" \
-    node node_modules/prisma/build/index.js migrate deploy)
+  (cd backend && node node_modules/prisma/build/index.js migrate deploy)
 
   log "Seeding reference data (idempotent: adds only what is missing)"
   (cd backend && node dist/seed/seed.js)

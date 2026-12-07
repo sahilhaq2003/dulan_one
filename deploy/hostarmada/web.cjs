@@ -7,6 +7,8 @@
  * Zero dependencies: serves the built single-page app, sends every unknown
  * path to index.html, and caches hashed assets for a year.
  */
+// CloudLinux counts every thread against the account's NPROC limit; keep libuv's pool small.
+process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '2';
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');

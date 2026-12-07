@@ -16,3 +16,9 @@ database/dulanpro_dp1*.sql
 *.local.md
 *.sql.gz
 docs/database/DATABASE_VALIDATION_REPORT.md
+
+# Deploy build outputs
+*-artifact.tgz
+deploy-artifact.tgz
+# Screenshots with hosting credentials - never commit
+automation/documentation/download*.png

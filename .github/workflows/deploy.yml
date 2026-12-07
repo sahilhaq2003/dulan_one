@@ -1,4 +1,4 @@
-name: Test and deploy to HostArmada
+name: Test and deploy to CloudPanel
 
 on:
   push:
@@ -30,43 +30,52 @@ jobs:
 
   deploy:
     needs: test
+    # Set the repository variable CLOUDPANEL_HOST (server IP or hostname) to enable deploys.
+    if: vars.CLOUDPANEL_HOST != ''
     runs-on: ubuntu-latest
     environment: production
+    env:
+      HOST: ${{ vars.CLOUDPANEL_HOST }}
+      PORT: ${{ vars.CLOUDPANEL_SSH_PORT || '22' }}
+      API_USER: ${{ vars.CLOUDPANEL_API_USER || 'dulanone-api' }}
+      WEB_USER: ${{ vars.CLOUDPANEL_WEB_USER || 'dulanone' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Build production artifact
+      - name: Build artifacts
         env:
           VITE_BASE: /
-          VITE_API_ORIGIN: https://dp1-api.dulanprogiciel.studio
+          VITE_API_ORIGIN: https://api.dulanone.com
         run: |
           npm ci --no-audit --no-fund
           npm run prisma:generate -w @dulan/backend
           npm run build:fast -w @dulan/backend
           (cd frontend && npx vite build --logLevel warn)
-          printf '%s\n' "$GITHUB_SHA" > REVISION
-          tar -czf deploy-artifact.tgz \
-            REVISION \
-            backend/dist \
-            backend/node_modules/.prisma/client \
-            frontend/dist
-      - name: Deploy over SSH
+          bash scripts/cloudpanel/build-artifacts.sh
+      - name: SSH setup
         env:
-          SSH_KEY: ${{ secrets.HOSTARMADA_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.HOSTARMADA_KNOWN_HOSTS }}
-          HOST: ${{ secrets.HOSTARMADA_HOST }}
-          PORT: ${{ secrets.HOSTARMADA_PORT }}
-          USER: ${{ secrets.HOSTARMADA_USER }}
+          SSH_KEY: ${{ secrets.CLOUDPANEL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.CLOUDPANEL_KNOWN_HOSTS }}
         run: |
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          # The server restricts this key to running scripts/deploy-hostarmada.sh only.
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER@$HOST" upload < deploy-artifact.tgz
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER@$HOST" deploy
+          printf 'Host *\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ServerAliveInterval 30\n' > ~/.ssh/config
+      - name: Deploy API (api.dulanone.com)
+        run: |
+          ssh -p "$PORT" "$API_USER@$HOST" 'mkdir -p ~/incoming && cat > ~/incoming/api-artifact.tgz' < api-artifact.tgz
+          ssh -p "$PORT" "$API_USER@$HOST" "bash -s api $GITHUB_SHA" < scripts/cloudpanel/remote-deploy.sh
+      - name: Deploy web app (dulanone.com)
+        run: |
+          ssh -p "$PORT" "$WEB_USER@$HOST" 'mkdir -p ~/incoming && cat > ~/incoming/web-artifact.tgz' < web-artifact.tgz
+          ssh -p "$PORT" "$WEB_USER@$HOST" "bash -s web $GITHUB_SHA" < scripts/cloudpanel/remote-deploy.sh
+      - name: Public check
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 https://api.dulanone.com/api/health
+          curl -fsS --retry 5 --retry-delay 5 https://dulanone.com/ | grep -q '<div id="root"'
       - name: Remove key
         if: always()
         run: rm -f ~/.ssh/deploy_key

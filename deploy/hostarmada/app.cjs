@@ -7,6 +7,8 @@
  *   ~/dulan-one-v2/storage    private uploaded files (STORAGE_DIR)
  * The built API is loaded from the checkout (backend/dist/server.js).
  */
+// CloudLinux counts every thread against the account's NPROC limit; keep libuv's pool small.
+process.env.UV_THREADPOOL_SIZE = process.env.UV_THREADPOOL_SIZE || '2';
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
