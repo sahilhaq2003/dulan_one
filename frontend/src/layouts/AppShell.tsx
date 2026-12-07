@@ -51,6 +51,26 @@ export function AppShell() {
 
   const toggleSidebar = () => { const next = !collapsed; setCollapsed(next); put('/auth/me/preferences', { sidebar: next ? 'collapsed' : 'expanded' }).catch(() => undefined); };
 
+  // Pick at most ONE active sidebar item (handles query-string routes & nested paths like /finance/payroll vs /finance).
+  const visibleItems = groups.flatMap((g) => g.items.filter((i) => allowed(i, can)));
+  const activeNavTo = (() => {
+    const full = `${loc.pathname}${loc.search}`;
+    const exact = visibleItems.find((i) => i.to === full);
+    if (exact) return exact.to;
+    let best: string | null = null;
+    for (const i of visibleItems) {
+      if (i.to.includes('?')) continue;
+      if (i.to === '/') {
+        if (loc.pathname === '/' && !best) best = '/';
+        continue;
+      }
+      if (loc.pathname === i.to || loc.pathname.startsWith(`${i.to}/`)) {
+        if (!best || i.to.length > best.length) best = i.to;
+      }
+    }
+    return best;
+  })();
+
   const sidebar = (
     <nav aria-label="Main" className="flex h-full flex-col">
       <Link to={me?.kind === 'CLIENT' ? '/portal' : '/'} className="flex h-14 items-center gap-2 border-b border-white/10 px-4">
@@ -64,17 +84,16 @@ export function AppShell() {
           return (
             <div key={g.label} className="mb-4">
               {!collapsed && <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/40">{g.label}</p>}
-              {items.map((i) => (
-                <NavLink key={i.to} to={i.to} end={i.to === '/'} title={collapsed ? i.label : undefined} className={({ isActive }) => cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', isActive && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
-                  {({ isActive }) => (
-                    <>
-                      {isActive && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
-                      <i.icon className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-105" aria-hidden />
-                      {!collapsed && <span className="truncate">{i.label}</span>}
-                    </>
-                  )}
-                </NavLink>
-              ))}
+              {items.map((i) => {
+                const active = i.to === activeNavTo;
+                return (
+                  <NavLink key={i.to} to={i.to} title={collapsed ? i.label : undefined} aria-current={active ? 'page' : undefined} className={cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
+                    {active && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
+                    <i.icon className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-105" aria-hidden />
+                    {!collapsed && <span className="truncate">{i.label}</span>}
+                  </NavLink>
+                );
+              })}
             </div>
           );
         })}
