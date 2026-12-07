@@ -30,7 +30,7 @@ const P = {
   Projects: L(proj, 'ProjectsPage'), ProjectDetail: L(proj, 'ProjectDetail'), Tasks: L(proj, 'TasksPage'), TaskDetail: L(proj, 'TaskDetailPage'),
   Timer: L(time, 'TimerPage'), Timesheets: L(time, 'TimesheetsPage'), Workload: L(time, 'WorkloadPage'), Attendance: L(time, 'AttendancePage'), Leave: L(time, 'LeavePage'),
   Social: L(social, 'SocialOverview'), Calendar: L(social, 'ContentCalendar'), Content: L(social, 'ContentDetail'), Publishing: L(social, 'PublishingQueue'), Ads: L(social, 'AdBudgets'), SocialReports: L(social, 'SocialReports'),
-  Finance: L(fin, 'FinanceHome'), Journal: L(fin, 'JournalDetail'), Invoices: L(fin, 'InvoicesPage'), NewInvoice: L(fin, 'NewInvoicePage'), Invoice: L(fin, 'InvoiceDetail'), Payments: L(fin, 'PaymentsPage'), Expenses: L(fin, 'ExpensesPage'), Payroll: L(fin, 'PayrollPage'), FinReports: L(fin, 'FinancialReports'),
+  Finance: L(fin, 'FinanceHome'), Journal: L(fin, 'JournalDetail'), Invoices: L(fin, 'InvoicesPage'), NewInvoice: L(fin, 'NewInvoicePage'), Invoice: L(fin, 'InvoiceDetail'), Payments: L(fin, 'PaymentsPage'), Expenses: L(fin, 'ExpensesPage'), Payroll: L(fin, 'PayrollPage'), TeamPayments: L(fin, 'TeamPaymentsPage'), FinReports: L(fin, 'FinancialReports'),
   Documents: L(comp, 'DocumentsPage'), Chat: L(comp, 'ChatPage'), Reports: L(comp, 'ReportsCentre'),
   Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(adm, 'AuditAdmin'), Settings: L(adm, 'SettingsAdmin'),
   Portal: L(portal, 'PortalOverview'), PortalContent: L(portal, 'PortalContent'),
@@ -95,6 +95,7 @@ export default function App() {
                 <Route path="finance/payments" element={S(<P.Payments />, 'finance.receipts.manage')} />
                 <Route path="finance/expenses" element={S(<P.Expenses />, 'finance.expenses.submit')} />
                 <Route path="finance/payroll" element={S(<P.Payroll />)} />
+                <Route path="finance/team-payments" element={S(<P.TeamPayments />, 'finance.team_payments.manage')} />
                 <Route path="finance/reports" element={S(<P.FinReports />, 'finance.reports')} />
                 <Route path="documents" element={S(<P.Documents />, 'documents.view')} />
                 <Route path="chat" element={S(<P.Chat />, 'chat.use')} />

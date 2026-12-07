@@ -208,6 +208,226 @@ export function PayrollPage() {
   );
 }
 
+export function TeamPaymentsPage() {
+  const [tab, setTab] = useState('fees');
+  const [open, setOpen] = useState(false);
+  const [pay, setPay] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [key, setKey] = useState(newRequestKey);
+  const [f, setF] = useState({ employeeId: null as number | null, projectId: null as number | null, title: '', kind: 'Retainer', gross: '', date: today(), notes: '' });
+
+  const emps = useQuery({ queryKey: ['employees-lookup'], queryFn: () => get<Paged<{ id: number; name: string }>>('/r/employees', { pageSize: 200 }) });
+  const fees = useQuery({ queryKey: ['team-fees'], queryFn: () => get<Paged<any>>('/r/team-fees', { pageSize: 100 }) });
+  const advices = useQuery({ queryKey: ['team-payments'], queryFn: () => get<Paged<any>>('/r/team-payments', { pageSize: 100 }) });
+  const empName = (id: number) => emps.data?.data.find((e) => e.id === id)?.name ?? `#${id}`;
+
+  const refresh = () => { fees.refetch(); advices.refetch(); };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Team payments"
+        description="Record contractor/freelancer fees and issue payment advices. Each payment posts automatically to the ledger."
+        actions={<Button onClick={() => setOpen(true)}>New team fee</Button>}
+      />
+      <TabsBar
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: 'fees', label: `Team fees (${fees.data?.data.length ?? 0})` },
+          { value: 'advices', label: `Payment advices (${advices.data?.data.length ?? 0})` },
+        ]}
+      >
+        <TabPanel value="fees">
+          <DataTable
+            loading={fees.isLoading}
+            rows={fees.data?.data ?? []}
+            columns={[
+              { key: 'employeeId', header: 'Payee', cell: (r) => empName(r.employeeId) },
+              { key: 'title', header: 'Title' },
+              { key: 'kind', header: 'Kind' },
+              { key: 'gross', header: 'Amount', align: 'right', cell: (r) => money(r.gross) },
+              { key: 'status', header: 'Status', cell: (r) => <Badge tone={statusTone(r.status)}>{r.status}</Badge> },
+              {
+                key: 'a',
+                header: '',
+                align: 'right',
+                cell: (r) =>
+                  !['Paid', 'Voided'].includes(r.status) && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setPay({
+                          id: r.id,
+                          title: r.title,
+                          payee: empName(r.employeeId),
+                          amount: String(r.gross),
+                          date: today(),
+                          bankAccount: '',
+                          method: 'Bank transfer',
+                          reference: '',
+                          key: newRequestKey(),
+                        })
+                      }
+                    >
+                      Pay
+                    </Button>
+                  ),
+              },
+            ]}
+            empty={<EmptyState title="No team fees yet" body="Click 'New team fee' to record a contractor or freelancer fee, then pay it." />}
+          />
+        </TabPanel>
+        <TabPanel value="advices">
+          <DataTable
+            loading={advices.isLoading}
+            rows={advices.data?.data ?? []}
+            columns={[
+              { key: 'number', header: 'Number' },
+              { key: 'employeeId', header: 'Payee', cell: (r) => empName(r.employeeId) },
+              { key: 'kind', header: 'Kind' },
+              { key: 'paymentDate', header: 'Date', cell: (r) => fmtDate(r.paymentDate) },
+              { key: 'amount', header: 'Amount', align: 'right', cell: (r) => money(r.amount) },
+            ]}
+            empty={<EmptyState title="No payment advices yet" />}
+          />
+        </TabPanel>
+      </TabsBar>
+
+      <Modal
+        open={open}
+        onOpenChange={setOpen}
+        title="New team fee"
+        description="Creates an approved fee payable for a contractor or freelancer so you can issue a payment advice."
+        wide
+        footer={
+          <Button
+            loading={busy}
+            disabled={!f.employeeId || !f.title.trim() || !f.gross}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await post('/finance/team-fees', {
+                  employeeId: f.employeeId,
+                  projectId: f.projectId,
+                  title: f.title.trim(),
+                  kind: f.kind,
+                  gross: f.gross,
+                  date: f.date,
+                  notes: f.notes.trim() || undefined,
+                  requestKey: key,
+                });
+                toast.success('Team fee recorded — click Pay to issue payment advice');
+                setKey(newRequestKey());
+                setF({ employeeId: null, projectId: null, title: '', kind: 'Retainer', gross: '', date: today(), notes: '' });
+                setOpen(false);
+                refresh();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Save fee
+          </Button>
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Contractor / employee" required>
+            <RefSelect resource="employees" value={f.employeeId} onChange={(v) => setF({ ...f, employeeId: v })} />
+          </Field>
+          <Field label="Project (optional)">
+            <RefSelect resource="projects" value={f.projectId} onChange={(v) => setF({ ...f, projectId: v })} placeholder="None" />
+          </Field>
+          <Field label="Title" required>
+            <Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="e.g. December 2026 Monthly Fee" />
+          </Field>
+          <Field label="Kind">
+            <Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>
+              {['Retainer', 'Fee', 'Commission', 'Milestone', 'Bonus'].map((k) => (
+                <option key={k} value={k}>{k}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Amount (LKR)" required>
+            <Input inputMode="decimal" value={f.gross} onChange={(e) => setF({ ...f, gross: e.target.value })} placeholder="0.00" />
+          </Field>
+          <Field label="Date" required>
+            <Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label="Notes">
+              <Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+            </Field>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={!!pay}
+        onOpenChange={(o) => !o && setPay(null)}
+        title="Pay team fee"
+        description={pay ? `${pay.payee} — ${pay.title}` : undefined}
+        footer={
+          <Button
+            loading={busy}
+            disabled={!pay?.bankAccount || !pay?.amount}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await post(`/finance/team-fees/${pay.id}/pay`, {
+                  amount: pay.amount,
+                  date: pay.date,
+                  bankAccount: pay.bankAccount,
+                  method: pay.method,
+                  reference: pay.reference || undefined,
+                  requestKey: pay.key,
+                });
+                toast.success('Payment advice issued');
+                setPay(null);
+                refresh();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Issue payment
+          </Button>
+        }
+      >
+        {pay && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Amount (LKR)" required>
+              <Input inputMode="decimal" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+            </Field>
+            <Field label="Payment date" required>
+              <Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} />
+            </Field>
+            <Field label="Paid from bank / cash" required>
+              <AccountSelect bank value={pay.bankAccount} onChange={(v) => setPay({ ...pay, bankAccount: v })} />
+            </Field>
+            <Field label="Method">
+              <Select value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
+                {['Bank transfer', 'Cash', 'Cheque'].map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </Select>
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Reference">
+                <Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Bank transfer reference / slip no." />
+              </Field>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+}
+
 export function FinancialReports() {
   const [report, setReport] = useState('profit-loss');
   const [f, setF] = useState({ from: `${today().slice(0, 4)}-01-01`, to: today() });

@@ -59,7 +59,7 @@ export const NAVIGATION: NavGroup[] = [
     { label: 'Expenses', to: '/finance/expenses', icon: Banknote, permission: 'finance.expenses.submit' },
     { label: 'Cheques', to: '/r/cheques', icon: ScrollText, permission: 'finance.cheques.manage' },
     { label: 'Payroll', to: '/finance/payroll', icon: HandCoins, permission: 'finance.payroll.view' },
-    { label: 'Team Payments', to: '/r/team-payments', icon: HandCoins, permission: 'finance.team_payments.manage' },
+    { label: 'Team Payments', to: '/finance/team-payments', icon: HandCoins, permission: 'finance.team_payments.manage' },
     { label: 'Financial Reports', to: '/finance/reports', icon: BarChart3, permission: 'finance.reports' },
   ] },
   { label: 'Company', items: [
