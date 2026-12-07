@@ -1,7 +1,8 @@
 /** Administration: users, roles & permissions, settings, workflows, approval policies, integrations, audit log. */
 import { Router } from 'express';
 import { z } from 'zod';
-import { PERMISSIONS, validateWorkflow, DEFAULT_POLICIES, APPROVAL_TYPES } from '@dulan/domain';
+import { PERMISSIONS, validateWorkflow, DEFAULT_POLICIES, APPROVAL_TYPES, DEFAULT_INVOICE_TEMPLATE, invoiceTemplateSchema } from '@dulan/domain';
+import { TEMPLATE_SETTING, loadInvoiceTemplate, buildInvoiceContext, loadInvoiceForPdf, renderInvoicePdf, sampleInvoiceContext } from '../finance/pdf.js';
 import { env } from '../../config/env.js';
 import { prisma, route, intParam, notFound, badRequest, forbidden, pageQuery, paged } from '../../lib/core.js';
 import { audit, setSetting, clearSettingsCache } from '../../lib/services.js';
@@ -97,11 +98,57 @@ adminRouter.put('/admin/roles/:id', requirePermission('admin.roles'), route(asyn
   res.json({ ok: true });
 }));
 
+// ------------------------------------------------------------------ invoice template (canvas editor)
+adminRouter.get('/admin/invoice-template', requirePermission('admin.settings'), route(async (_req, res) => {
+  const { template, isDefault } = await loadInvoiceTemplate();
+  res.json({ data: template, isDefault, default: DEFAULT_INVOICE_TEMPLATE });
+}));
+adminRouter.put('/admin/invoice-template', requirePermission('admin.settings'), route(async (req, res) => {
+  const u = currentUser(req);
+  const template = invoiceTemplateSchema.parse(req.body.template);
+  const json = JSON.stringify(template);
+  if (json.length > 60_000) throw badRequest('The template is too large. Remove some blocks.');
+  await prisma.$transaction(async (tx) => { await setSetting(TEMPLATE_SETTING, json, tx); await audit(tx, u.id, 'admin.invoice_template_saved', 'settings', null, { blocks: template.blocks.length }, req.ip); });
+  clearSettingsCache();
+  res.json({ data: template, isDefault: false });
+}));
+adminRouter.delete('/admin/invoice-template', requirePermission('admin.settings'), route(async (req, res) => {
+  const u = currentUser(req);
+  await prisma.setting.deleteMany({ where: { key: TEMPLATE_SETTING } });
+  await audit(prisma, u.id, 'admin.invoice_template_reset', 'settings', null, {}, req.ip);
+  clearSettingsCache();
+  res.json({ data: DEFAULT_INVOICE_TEMPLATE, isDefault: true });
+}));
+/** Recent invoices to preview the template with. */
+adminRouter.get('/admin/invoice-template/invoices', requirePermission('admin.settings'), route(async (_req, res) => {
+  const rows = await prisma.invoice.findMany({ orderBy: { id: 'desc' }, take: 25, select: { id: true, number: true, total: true, client: { select: { name: true } }, _count: { select: { items: true } } } });
+  res.json({ data: rows.map((r) => ({ id: r.id, number: r.number, total: String(r.total), client: r.client?.name ?? '', items: r._count.items })) });
+}));
+/** The exact strings the PDF would print, so the canvas shows real data. */
+adminRouter.get('/admin/invoice-template/context', requirePermission('admin.settings'), route(async (req, res) => {
+  const { invoiceId } = z.object({ invoiceId: z.coerce.number().int().positive().optional() }).parse(req.query);
+  if (!invoiceId) {
+    return void res.json({ data: await sampleInvoiceContext() });
+  }
+  res.json({ data: await buildInvoiceContext(await loadInvoiceForPdf(invoiceId)) });
+}));
+/** Renders an unsaved template to PDF ("Download test PDF"). */
+adminRouter.post('/admin/invoice-template/preview', requirePermission('admin.settings'), route(async (req, res) => {
+  const b = z.object({ template: z.unknown(), invoiceId: z.number().int().positive().nullish() }).parse(req.body);
+  const template = invoiceTemplateSchema.parse(b.template);
+  const context = b.invoiceId ? await buildInvoiceContext(await loadInvoiceForPdf(b.invoiceId)) : await sampleInvoiceContext();
+  const pdf = await renderInvoicePdf(null, { template, context });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', 'inline; filename="invoice-template-preview.pdf"');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(pdf);
+}));
+
 // ------------------------------------------------------------------ settings (non-secret, whitelisted prefixes)
 const SETTING_PREFIXES = ['company.', 'invoice.', 'tax.', 'payroll.', 'finance.accounts.', 'system.', 'sales.', 'time.', 'social.', 'notifications.'];
 adminRouter.get('/admin/settings', requirePermission('admin.settings'), route(async (_req, res) => {
   const rows = await prisma.setting.findMany({ where: { isSecret: false }, orderBy: { key: 'asc' } });
-  res.json({ data: rows.filter((r) => !r.key.startsWith('legacy.')), legacy: rows.filter((r) => r.key.startsWith('legacy.')).map((r) => ({ key: r.key, value: r.value })) });
+  res.json({ data: rows.filter((r) => !r.key.startsWith('legacy.') && r.key !== TEMPLATE_SETTING), legacy: rows.filter((r) => r.key.startsWith('legacy.')).map((r) => ({ key: r.key, value: r.value })) });
 }));
 adminRouter.put('/admin/settings', requirePermission('admin.settings'), route(async (req, res) => {
   const u = currentUser(req);
@@ -109,6 +156,7 @@ adminRouter.put('/admin/settings', requirePermission('admin.settings'), route(as
   for (const it of items) {
     if (!SETTING_PREFIXES.some((p) => it.key.startsWith(p))) throw badRequest(`Setting ${it.key} cannot be changed here.`);
     if (it.key === 'finance.closedThrough') throw badRequest('Use Finance → Close period.');
+    if (it.key === TEMPLATE_SETTING) throw badRequest('Edit the invoice template in its editor.');
   }
   await prisma.$transaction(async (tx) => { for (const it of items) await setSetting(it.key, it.value, tx); await audit(tx, u.id, 'admin.settings_updated', 'settings', null, items, req.ip); });
   clearSettingsCache();

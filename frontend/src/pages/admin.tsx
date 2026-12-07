@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { get, post, put, patch, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, DataTable, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select, Skeleton, Textarea, statusTone } from '@/components/ui';
+import { useSearchParams } from 'react-router-dom';
+import { Badge, Button, Card, DataTable, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select, Skeleton, Textarea, TabsBar, TabPanel, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { fmtDateTime, titleCase } from '@/lib/utils';
 
@@ -135,15 +136,33 @@ const SETTING_HELP: Record<string, string> = {
 };
 const SUGGESTED = ['company.name', 'company.tagline', 'company.address', 'company.email', 'company.phone', 'company.website', 'company.tin', 'invoice.bank.beneficiary', 'invoice.bank.name', 'invoice.bank.branch', 'invoice.bank.account', 'invoice.bank.swift', 'invoice.footer', 'tax.vatEnabled', 'tax.vatNumber', 'tax.vatRate', 'payroll.epfEmployeePct', 'payroll.epfEmployerPct', 'payroll.etfEmployerPct', 'finance.fiscalStartMonth', 'system.timezone', 'time.allowOverlappingEntries'];
 
+// The canvas editor is large; load it only when its tab is opened.
+const InvoiceTemplateEditor = lazy(() => import('./invoiceTemplate').then((m) => ({ default: m.InvoiceTemplateEditor })));
+
 export function SettingsAdmin() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'invoice-template' ? 'invoice-template' : 'general';
+  const setTab = (v: string) => setParams(v === 'general' ? {} : { tab: v }, { replace: true });
+  return (
+    <div className={tab === 'general' ? 'max-w-4xl' : ''}>
+      <PageHeader title="System settings" description={tab === 'general' ? 'Company details, bank account, tax and payroll rates used across the system.' : 'Design the invoice your clients receive. Edit directly on the page; every invoice PDF uses the saved design.'} />
+      <TabsBar value={tab} onChange={setTab} tabs={[{ value: 'general', label: 'General' }, { value: 'invoice-template', label: 'Invoice template' }]}>
+        <TabPanel value="general"><GeneralSettings /></TabPanel>
+        <TabPanel value="invoice-template"><Suspense fallback={<Skeleton className="h-[640px]" />}><InvoiceTemplateEditor /></Suspense></TabPanel>
+      </TabsBar>
+    </div>
+  );
+}
+
+function GeneralSettings() {
   const q = useQuery({ queryKey: ['settings'], queryFn: () => get<{ data: { key: string; value: string }[]; legacy: { key: string; value: string }[] }>('/admin/settings') });
   const [edits, setEdits] = useState<Record<string, string>>({});
   if (!q.data) return <Skeleton className="h-96" />;
   const current = Object.fromEntries(q.data.data.map((s) => [s.key, s.value]));
   const keys = [...new Set([...SUGGESTED, ...q.data.data.map((s) => s.key)])].filter((k) => k !== 'finance.closedThrough');
   return (
-    <div className="max-w-4xl space-y-4">
-      <PageHeader title="System settings" actions={<Button disabled={!Object.keys(edits).length} onClick={async () => { try { await put('/admin/settings', { settings: Object.entries(edits).map(([key, value]) => ({ key, value })) }); toast.success('Settings saved'); setEdits({}); q.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save changes</Button>} />
+    <div className="space-y-4">
+      <div className="flex justify-end"><Button disabled={!Object.keys(edits).length} onClick={async () => { try { await put('/admin/settings', { settings: Object.entries(edits).map(([key, value]) => ({ key, value })) }); toast.success('Settings saved'); setEdits({}); q.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save changes</Button></div>
       <Card><div className="grid gap-3 sm:grid-cols-2">{keys.map((k) => <Field key={k} label={k} help={SETTING_HELP[k]}><Input value={edits[k] ?? current[k] ?? ''} onChange={(e) => setEdits({ ...edits, [k]: e.target.value })} /></Field>)}</div></Card>
       <Card title="Migrated legacy settings (read-only reference)"><dl className="grid gap-1 text-xs sm:grid-cols-2">{q.data.legacy.map((s) => <div key={s.key} className="flex gap-2"><dt className="text-subtle">{s.key}</dt><dd className="truncate">{s.value}</dd></div>)}</dl></Card>
     </div>

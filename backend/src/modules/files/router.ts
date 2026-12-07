@@ -56,6 +56,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'user_avatar') return u.kind !== 'CLIENT' || entityId === u.id;
   if (entityType === 'folder' || entityType === 'orphan') return can(u, write ? 'documents.manage' : 'documents.view');
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
+  // Logos and images used by the invoice template (System Settings → Invoice template).
+  if (entityType === 'invoice_template') return write ? can(u, 'admin.settings') : can(u, 'admin.settings') || can(u, 'finance.view');
   if (entityType === 'approval') {
     if (!entityId) return false;
     const r = await prisma.approvalRequest.findUnique({ where: { id: entityId }, include: { steps: true } });

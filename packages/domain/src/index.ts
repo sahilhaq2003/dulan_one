@@ -10,3 +10,4 @@ export * from './approvals.js';
 export * from './sales.js';
 export * from './resources.js';
 export * from './catalog.js';
+export * from './invoiceTemplate.js';
