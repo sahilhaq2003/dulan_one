@@ -8,8 +8,10 @@
 #
 # It touches only:
 #   $REPO      the git checkout (reset to origin/main)
-#   $WEBROOT   the /dp1 web folder (replaced by the new build)
-#   $RUNTIME   ~/dulan-one-v2 (start file + restart flag; .env/storage are read, never overwritten)
+#   $RUNTIME   ~/dulan-one-v2, which holds the two cPanel Node.js apps:
+#                api/  -> dp1-api.dulanprogiciel.studio (backend, app.cjs)
+#                web/  -> dp1.dulanprogiciel.studio     (web app, app.cjs + public/)
+#              .env and storage/ are read, never overwritten.
 # and the Dulan One 2.0 database (schema migrations + idempotent reference seed).
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -19,9 +21,9 @@ set -euo pipefail
 main() {
   local REPO="${DULAN_REPO:-$HOME/repositories/dulan_one}"
   local RUNTIME="${DULAN_RUNTIME:-$HOME/dulan-one-v2}"
-  local WEBROOT="${DULAN_WEBROOT:-$HOME/dulanprogiciel.studio/dp1}"
-  local BASE_PATH="${DULAN_BASE:-/dp1/}"
+  local BASE_PATH="${DULAN_BASE:-/}"
   local API_ORIGIN="${DULAN_API_ORIGIN:-https://dp1-api.dulanprogiciel.studio}"
+  local WEB_ORIGIN="${DULAN_WEB_ORIGIN:-https://dp1.dulanprogiciel.studio}"
   local BRANCH="${DULAN_BRANCH:-main}"
   local LOCK="$RUNTIME/deploy.lock"
 
@@ -56,10 +58,11 @@ main() {
   log "Building web app (base $BASE_PATH, API $API_ORIGIN)"
   (cd frontend && VITE_BASE="$BASE_PATH" VITE_API_ORIGIN="$API_ORIGIN" npx vite build --logLevel warn)
 
-  log "Publishing web app to $WEBROOT"
-  mkdir -p "$WEBROOT"
-  rsync -a --delete --exclude '.well-known' frontend/dist/ "$WEBROOT/"
-  cp deploy/hostarmada/dp1.htaccess "$WEBROOT/.htaccess"
+  log "Publishing web app to $RUNTIME/web/public"
+  mkdir -p "$RUNTIME/web/public" "$RUNTIME/web/tmp"
+  rsync -a --delete frontend/dist/ "$RUNTIME/web/public/"
+  cp deploy/hostarmada/web.cjs "$RUNTIME/web/app.cjs"
+  touch "$RUNTIME/web/tmp/restart.txt"
 
   log "Restarting API"
   mkdir -p "$RUNTIME/api/tmp"
@@ -72,7 +75,10 @@ main() {
     if curl -fsS --max-time 20 "$API_ORIGIN/api/health/ready" >/dev/null 2>&1; then ok=1; break; fi
     sleep 3
   done
-  if [ -n "$ok" ]; then log "Deploy complete: API healthy, web app at https://dulanprogiciel.studio$BASE_PATH"; else echo "API health check FAILED — check $RUNTIME/api/stderr.log and the Node.js app in cPanel." >&2; exit 4; fi
+  [ -n "$ok" ] || { echo "API health check FAILED — check $RUNTIME/api/stderr.log and the Node.js app in cPanel." >&2; exit 4; }
+  curl -fsS --max-time 20 "$WEB_ORIGIN$BASE_PATH" | grep -q '<div id="root"' \
+    || { echo "Web app check FAILED — check the dp1.dulanprogiciel.studio Node.js app in cPanel." >&2; exit 5; }
+  log "Deploy complete: API healthy at $API_ORIGIN, web app at $WEB_ORIGIN$BASE_PATH"
 }
 
 main "$@"
