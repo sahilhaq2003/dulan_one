@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { DndContext, DragEndEvent, DragStartEvent, DragOverlay, useDraggable, useDroppable, PointerSensor, KeyboardSensor, useSensor, useSensors } from '@dnd-kit/core';
 import {
-  AlertTriangle, ArrowRight, CalendarClock, ChevronsLeftRight, ChevronsRightLeft, ExternalLink, LayoutGrid, List, Mail, MoreHorizontal, Percent, Phone, Plus,
+  DndContext, DragEndEvent, DragStartEvent, DragOverlay, useDraggable, useDroppable, MouseSensor, TouchSensor, KeyboardSensor, useSensor, useSensors,
+  pointerWithin, rectIntersection, CollisionDetection, Announcements,
+} from '@dnd-kit/core';
+import {
+  AlertTriangle, ArrowRight, CalendarClock, ChevronsLeftRight, ChevronsRightLeft, ExternalLink, GripVertical, LayoutGrid, List, Mail, MoreHorizontal, Percent, Phone, Plus,
   Search, Target, TrendingUp, Trophy, Upload, X, XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,6 +32,15 @@ function followUpState(at?: string | null): FollowUp {
 }
 const stageAccent = (s: any) => (s.isWon ? 'border-t-success' : s.isLost ? 'border-t-danger' : 'border-t-primary');
 
+/** Which lead is being dragged and from which stage, so every column can react. */
+const DragState = createContext<{ leadId: number | null; fromStageId: number | null }>({ leadId: null, fromStageId: null });
+
+/** Prefer the column under the pointer; fall back to overlap (keyboard dragging, gaps between columns). */
+const pipelineCollision: CollisionDetection = (args) => {
+  const hits = pointerWithin(args);
+  return hits.length ? hits : rectIntersection(args);
+};
+
 function FollowUpChip({ at }: { at?: string | null }) {
   const st = followUpState(at);
   if (!st) return <span className="text-subtle">No follow-up</span>;
@@ -42,7 +55,8 @@ function LeadCardBody({ lead, stage, stages, onMove, dragging }: { lead: any; st
   const nav = useNavigate();
   const prob = lead.winProbability ?? stage?.probability ?? 0;
   return (
-    <div className={cn('group rounded-lg border border-border bg-surface p-3 text-sm shadow-sm transition-shadow hover:shadow-md', followUpState(lead.nextFollowUpAt) === 'overdue' && 'border-l-4 border-l-danger', dragging && 'rotate-2 shadow-xl ring-2 ring-primary')}>
+    <div className={cn('group relative rounded-lg border border-border bg-surface p-3 pl-4 text-sm shadow-sm transition-[box-shadow,border-color] duration-150 hover:border-primary/40 hover:shadow-md', followUpState(lead.nextFollowUpAt) === 'overdue' && 'border-l-4 border-l-danger', dragging && 'rotate-[1.5deg] scale-[1.02] cursor-grabbing border-primary/60 shadow-2xl ring-2 ring-primary/70')}>
+      <GripVertical className={cn('absolute left-0.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle/60 transition-opacity', dragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100')} aria-hidden />
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <Link to={`/sales/leads/${lead.id}`} className="block truncate font-medium hover:text-primary hover:underline" onPointerDown={(e) => e.stopPropagation()}>{lead.name}</Link>
@@ -76,20 +90,26 @@ function LeadCardBody({ lead, stage, stages, onMove, dragging }: { lead: any; st
 }
 
 function LeadCard({ lead, stage, stages, onMove }: { lead: any; stage: any; stages: any[]; onMove: (lead: any, stageId: number) => void }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id, data: { stageId: lead.stageId } });
   return (
-    <div ref={setNodeRef} {...listeners} {...attributes} className={cn('cursor-grab touch-none active:cursor-grabbing', isDragging && 'opacity-30')}>
-      <LeadCardBody lead={lead} stage={stage} stages={stages} onMove={onMove} />
+    <div ref={setNodeRef} {...listeners} {...attributes} aria-roledescription="Draggable lead" className={cn('relative cursor-grab touch-manipulation select-none rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary', isDragging && 'cursor-grabbing')}>
+      {/* Keep the card's space while it is being dragged, shown as a dashed placeholder. */}
+      <div className={cn(isDragging && 'invisible')}><LeadCardBody lead={lead} stage={stage} stages={stages} onMove={onMove} /></div>
+      {isDragging && <div className="absolute inset-0 rounded-lg border-2 border-dashed border-primary/40 bg-primary/5" aria-hidden />}
     </div>
   );
 }
 
 function StageColumn({ stage, leads, stages, onMove, collapsed, onToggle }: { stage: any; leads: any[]; stages: any[]; onMove: (lead: any, stageId: number) => void; collapsed: boolean; onToggle: () => void }) {
-  const { setNodeRef, isOver } = useDroppable({ id: `stage-${stage.id}` });
+  const { setNodeRef, isOver } = useDroppable({ id: `stage-${stage.id}`, data: { stageName: stage.name } });
+  const drag = useContext(DragState);
+  const dragging = drag.leadId !== null;
+  const isSource = dragging && drag.fromStageId === stage.id;
+  const target = isOver && !isSource; // a real move will happen if dropped here
   const total = leads.reduce((a, l) => a + Number(l.budget ?? 0), 0);
   if (collapsed) {
     return (
-      <button ref={setNodeRef} onClick={onToggle} className={cn('flex w-11 shrink-0 flex-col items-center gap-2 rounded-lg border-t-4 bg-muted/60 py-3 text-xs font-semibold text-subtle transition-colors hover:bg-muted', stageAccent(stage), isOver && 'ring-2 ring-primary')} aria-label={`Expand ${stage.name} (${leads.length})`}>
+      <button ref={setNodeRef} onClick={onToggle} className={cn('flex h-full w-11 shrink-0 flex-col items-center gap-2 rounded-lg border-t-4 bg-muted/60 py-3 text-xs font-semibold text-subtle transition-all duration-150 hover:bg-muted', stageAccent(stage), dragging && !isSource && 'outline-dashed outline-2 outline-offset-[-2px] outline-primary/30', target && 'bg-primary/10 text-primary outline outline-primary')} aria-label={`Expand ${stage.name} (${leads.length})`}>
         <ChevronsLeftRight className="h-4 w-4" aria-hidden />
         <span className="rounded-full bg-surface px-1.5">{leads.length}</span>
         <span className="[writing-mode:vertical-rl]">{stage.name}</span>
@@ -97,7 +117,7 @@ function StageColumn({ stage, leads, stages, onMove, collapsed, onToggle }: { st
     );
   }
   return (
-    <div ref={setNodeRef} className={cn('flex w-72 shrink-0 flex-col rounded-lg border-t-4 bg-muted/60 transition-colors', stageAccent(stage), isOver && 'bg-primary/10 ring-2 ring-primary')} aria-label={`${stage.name} column`}>
+    <div ref={setNodeRef} className={cn('flex h-full w-72 shrink-0 flex-col rounded-lg border-t-4 bg-muted/60 transition-all duration-150', stageAccent(stage), dragging && !isSource && 'outline-dashed outline-2 outline-offset-[-2px] outline-primary/25', target && 'bg-primary/[0.07] outline outline-primary shadow-inner')} aria-label={`${stage.name} column`}>
       <div className="flex items-start justify-between gap-2 px-3 pb-2 pt-2.5">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-semibold">
@@ -109,9 +129,10 @@ function StageColumn({ stage, leads, stages, onMove, collapsed, onToggle }: { st
         </div>
         <button onClick={onToggle} className="rounded p-1 text-subtle hover:bg-surface hover:text-fg" aria-label={`Collapse ${stage.name}`} title="Collapse column"><ChevronsRightLeft className="h-4 w-4" /></button>
       </div>
-      <div className="scrollbar-thin flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+      <div className="scrollbar-thin min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+        {target && <div className="flex items-center justify-center gap-1.5 rounded-lg border-2 border-dashed border-primary bg-surface/70 px-3 py-3 text-xs font-medium text-primary"><ArrowRight className="h-3.5 w-3.5" aria-hidden />Move to {stage.name}</div>}
         {leads.map((l) => <LeadCard key={l.id} lead={l} stage={stage} stages={stages} onMove={onMove} />)}
-        {!leads.length && <div className={cn('rounded-lg border-2 border-dashed border-border px-3 py-6 text-center text-xs text-subtle', isOver && 'border-primary text-primary')}>Drop leads here</div>}
+        {!leads.length && !target && <div className="rounded-lg border-2 border-dashed border-border px-3 py-6 text-center text-xs text-subtle">{dragging && !isSource ? 'Drop here' : 'No deals in this stage'}</div>}
       </div>
     </div>
   );
@@ -173,7 +194,13 @@ export function PipelinePage() {
   const nav = useNavigate();
   const { can, me } = useAuth();
   const q = useQuery({ queryKey: ['pipeline'], queryFn: () => get<PipelineData>('/sales/pipeline') });
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor));
+  // Mouse: start after a small move so clicks still open the lead. Touch: press and hold briefly,
+  // so a normal swipe still scrolls the board on phones and tablets.
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } }),
+    useSensor(KeyboardSensor),
+  );
   const [lost, setLost] = useState<{ lead: any; stageId: number } | null>(null);
   const [won, setWon] = useState<any>(null);
   const [reason, setReason] = useState('');
@@ -211,6 +238,14 @@ export function PipelinePage() {
     if (stage.isLost) { setReason(''); return setLost({ lead, stageId }); }
     void move(lead.id, stageId);
   }
+  const stageName = (id?: string | number) => q.data?.data.stages.find((s) => `stage-${s.id}` === String(id))?.name ?? 'a stage';
+  const leadName = (id: string | number) => q.data?.data.leads.find((l) => l.id === Number(id))?.name ?? 'Lead';
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `Picked up ${leadName(active.id)}. Use the arrow keys to choose a stage, Space to drop, Escape to cancel.`,
+    onDragOver: ({ active, over }) => (over ? `${leadName(active.id)} is over ${stageName(over.id)}.` : `${leadName(active.id)} is not over a stage.`),
+    onDragEnd: ({ active, over }) => (over ? `${leadName(active.id)} dropped on ${stageName(over.id)}.` : `${leadName(active.id)} dropped. No change.`),
+    onDragCancel: ({ active }) => `Moving ${leadName(active.id)} was cancelled.`,
+  };
   function onDragEnd(e: DragEndEvent) {
     setActiveId(null);
     if (!e.over) return;
@@ -288,11 +323,20 @@ export function PipelinePage() {
       {!leads.length ? (
         <Card><EmptyState icon={<Target className="h-8 w-8" />} title="Your pipeline is empty" body="Add your first lead or import a list from a spreadsheet to start tracking deals." action={<div className="flex gap-2">{can('leads.import') && <Button variant="outline" onClick={() => setImporting(true)}>Import CSV</Button>}{can('leads.create') && <Link to="/r/leads?new=1"><Button>New lead</Button></Link>}</div>} /></Card>
       ) : view === 'board' ? (
-        <DndContext sensors={sensors} onDragStart={(e: DragStartEvent) => setActiveId(Number(e.active.id))} onDragCancel={() => setActiveId(null)} onDragEnd={onDragEnd}>
-          <div className="scrollbar-thin flex min-h-[480px] flex-1 gap-3 overflow-x-auto pb-2">
-            {stages.map((s) => <StageColumn key={s.id} stage={s} stages={stages} onMove={requestMove} collapsed={collapsed.has(s.id)} onToggle={() => toggleCollapse(s.id)} leads={filtered.filter((l) => l.stageId === s.id)} />)}
-          </div>
-          <DragOverlay dropAnimation={null}>{activeLead ? <div className="w-72"><LeadCardBody lead={activeLead} stage={stageOf(activeLead)} stages={stages} dragging /></div> : null}</DragOverlay>
+        <DndContext sensors={sensors} collisionDetection={pipelineCollision} accessibility={{ announcements }}
+          onDragStart={(e: DragStartEvent) => setActiveId(Number(e.active.id))} onDragCancel={() => setActiveId(null)} onDragEnd={onDragEnd}>
+          <DragState.Provider value={{ leadId: activeId, fromStageId: activeLead?.stageId ?? null }}>
+            {/* Fixed board height: columns scroll on their own instead of stretching the page. */}
+            <div className={cn('scrollbar-thin flex h-[calc(100vh-19rem)] min-h-[460px] gap-3 overflow-x-auto pb-2', activeId !== null && 'cursor-grabbing select-none')}>
+              {stages.map((s) => <StageColumn key={s.id} stage={s} stages={stages} onMove={requestMove} collapsed={collapsed.has(s.id)} onToggle={() => toggleCollapse(s.id)} leads={filtered.filter((l) => l.stageId === s.id)} />)}
+            </div>
+          </DragState.Provider>
+          {/* Rendered on <body> so no transformed ancestor can offset the preview from the pointer.
+              17rem = column width (18rem) minus its padding, so the preview matches the card exactly. */}
+          {createPortal(
+            <DragOverlay dropAnimation={null} zIndex={60}>{activeLead ? <div className="w-[17rem]"><LeadCardBody lead={activeLead} stage={stageOf(activeLead)} stages={stages} dragging /></div> : null}</DragOverlay>,
+            document.body,
+          )}
         </DndContext>
       ) : (
         <DataTable
