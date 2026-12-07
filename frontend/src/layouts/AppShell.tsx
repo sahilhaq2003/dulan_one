@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { Bell, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
 import { NAVIGATION, PORTAL_NAVIGATION, allowed } from '@/routes/navigation';
 import { useAuth } from '@/lib/auth';
-import { get, post, put, getToken, onTokenChange } from '@/lib/api';
+import { get, post, put, getToken, onTokenChange, API_ORIGIN } from '@/lib/api';
 import { cn, fmtDateTime, duration } from '@/lib/utils';
 import { Button, DropdownMenu, Input, Skeleton } from '@/components/ui';
 
@@ -32,13 +32,13 @@ export function AppShell() {
 
   // Real-time notifications & chat events.
   useEffect(() => {
-    let socket = io({ path: '/api/realtime', auth: { token: getToken() }, transports: ['websocket'] });
+    let socket = io(API_ORIGIN || undefined, { path: '/api/realtime', auth: { token: getToken() }, transports: ['websocket'] });
     const wire = () => {
       socket.on('notification', (n: { title: string; body: string }) => { qc.invalidateQueries({ queryKey: ['notifications'] }); toast(n.title, { description: n.body }); });
       socket.on('chat:message', () => qc.invalidateQueries({ queryKey: ['chat'] }));
     };
     wire();
-    const off = onTokenChange((t) => { socket.disconnect(); if (t) { socket = io({ path: '/api/realtime', auth: { token: t }, transports: ['websocket'] }); wire(); } });
+    const off = onTokenChange((t) => { socket.disconnect(); if (t) { socket = io(API_ORIGIN || undefined, { path: '/api/realtime', auth: { token: t }, transports: ['websocket'] }); wire(); } });
     return () => { off(); socket.disconnect(); };
   }, [qc]);
 
@@ -54,7 +54,7 @@ export function AppShell() {
   const sidebar = (
     <nav aria-label="Main" className="flex h-full flex-col">
       <Link to={me?.kind === 'CLIENT' ? '/portal' : '/'} className="flex h-14 items-center gap-2 border-b border-white/10 px-4">
-        <img src="/logo-mark.png" alt="" className="h-7 w-7 rounded" />
+        <img src={`${import.meta.env.BASE_URL}logo-mark.png`} alt="" className="h-7 w-7 rounded" />
         {!collapsed && <span className="font-semibold tracking-tight text-white">Dulan One</span>}
       </Link>
       <div className="scrollbar-none flex-1 overflow-y-auto px-2 py-3">

@@ -9,6 +9,10 @@ export class ApiError extends Error {
   }
 }
 
+/** API origin, e.g. https://dp1-api.example.com. Empty = same origin (dev proxy / nginx). */
+export const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN as string | undefined)?.replace(/\/$/, '') ?? '';
+const API = `${API_ORIGIN}/api`;
+
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
 const listeners = new Set<(t: string | null) => void>();
@@ -19,7 +23,7 @@ export const onTokenChange = (fn: (t: string | null) => void) => { listeners.add
 export async function refreshSession(): Promise<boolean> {
   refreshing ??= (async () => {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'dulan-one' } });
+      const r = await fetch(`${API}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'dulan-one' } });
       if (r.ok) { setToken((await r.json()).accessToken); return true; }
       if (r.status !== 409) break; // 409 = another tab refreshed a moment ago; retry once with the new cookie
       await new Promise((res) => setTimeout(res, 300));
@@ -43,7 +47,7 @@ function qs(query?: Record<string, unknown>): string {
 
 export async function api<T = unknown>(path: string, opts: RequestOptions = {}, retried = false): Promise<T> {
   const isForm = opts.body instanceof FormData;
-  const res = await fetch(`/api${path}${qs(opts.query)}`, {
+  const res = await fetch(`${API}${path}${qs(opts.query)}`, {
     method: opts.method ?? (opts.body ? 'POST' : 'GET'),
     credentials: 'include',
     signal: opts.signal,

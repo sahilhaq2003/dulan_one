@@ -54,7 +54,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '') || undefined}>
           <Suspense fallback={<div className="flex h-full items-center justify-center"><Spinner /></div>}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />

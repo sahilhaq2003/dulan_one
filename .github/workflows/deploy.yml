@@ -1,0 +1,51 @@
+name: Test and deploy to HostArmada
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Never run two deploys at once; let a running deploy finish.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Domain, migration and security tests
+        run: npm run test:offline
+      - name: Frontend tests
+        run: npm run test -w @dulan/frontend
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.HOSTARMADA_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.HOSTARMADA_KNOWN_HOSTS }}
+          HOST: ${{ secrets.HOSTARMADA_HOST }}
+          PORT: ${{ secrets.HOSTARMADA_PORT }}
+          USER: ${{ secrets.HOSTARMADA_USER }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server restricts this key to running scripts/deploy-hostarmada.sh only.
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -p "$PORT" "$USER@$HOST" deploy
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

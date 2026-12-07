@@ -263,7 +263,7 @@ function AuthSplitShell({ children }: { children: React.ReactNode }) {
             {/* Top Corporate Brand Header */}
             <div className="relative z-10 flex items-center gap-3">
               <img
-                src="/logo-mark.png"
+                src={`${import.meta.env.BASE_URL}logo-mark.png`}
                 alt="Dulan One"
                 className="h-9 w-9 rounded-lg bg-white/10 p-1 object-contain ring-1 ring-white/15"
               />
@@ -317,7 +317,7 @@ function AuthSplitShell({ children }: { children: React.ReactNode }) {
             <div className="mx-auto w-full max-w-[360px]">
               {/* Mobile-only brand mark */}
               <div className="mb-6 flex items-center gap-2.5 md:hidden">
-                <img src="/logo-mark.png" alt="Dulan One" className="h-8 w-8 rounded-lg object-contain" />
+                <img src={`${import.meta.env.BASE_URL}logo-mark.png`} alt="Dulan One" className="h-8 w-8 rounded-lg object-contain" />
                 <div>
                   <div className="text-[16px] font-semibold leading-none text-[#0f172a] dark:text-white">Dulan One</div>
                   <div className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.14em] text-[#64748b]">
