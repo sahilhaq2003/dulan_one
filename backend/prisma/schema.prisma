@@ -1,0 +1,2692 @@
+// =============================================================================
+// Dulan One 2.0 — Prisma schema (MySQL 8)
+// -----------------------------------------------------------------------------
+// Conventions
+//  * Integer surrogate keys. Legacy numeric IDs are preserved as the primary key
+//    of the table each legacy row migrates into (see database/legacy-migration).
+//  * Money: DECIMAL(18,2) in LKR unless a `currency` column says otherwise.
+//    Application code converts to integer minor units (cents) for arithmetic.
+//  * Timestamps are stored in UTC (DATETIME(3)); business dates use DATE.
+//  * Tables are snake_case via @@map; columns keep Prisma field names.
+//  * database/schema.sql is GENERATED from this file by scripts/prisma-to-sql.ts.
+// =============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum UserKind {
+  STAFF
+  CLIENT
+  CONTRACTOR
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  INTERN
+  CONTRACT
+  FREELANCE
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PARTIAL
+  PAID
+  VOID
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+  CANCELLED
+}
+
+enum TimesheetStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  CORRECTION_REQUESTED
+}
+
+enum TimeEntryStatus {
+  RUNNING
+  PAUSED
+  STOPPED
+}
+
+enum TimeEntrySource {
+  TIMER
+  MANUAL
+  IMPORTED
+}
+
+enum PublishStatus {
+  QUEUED
+  PUBLISHING
+  PUBLISHED
+  FAILED
+  MANUAL_PENDING
+  CANCELLED
+}
+
+enum MetricSource {
+  MANUAL
+  API
+  ESTIMATED
+}
+
+enum JobStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  DEAD
+}
+
+enum Priority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+// -----------------------------------------------------------------------------
+// Identity, access control, security
+// -----------------------------------------------------------------------------
+
+model Role {
+  id          Int              @id @default(autoincrement())
+  key         String           @unique @db.VarChar(80)
+  name        String           @db.VarChar(120)
+  description String?          @db.Text
+  isSystem    Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  permissions RolePermission[]
+  users       User[]
+
+  @@map("roles")
+}
+
+model RolePermission {
+  id         Int    @id @default(autoincrement())
+  roleId     Int
+  permission String @db.VarChar(120)
+  // Record scope for this permission: all | department | team | own | assigned
+  scope      String @default("all") @db.VarChar(20)
+  role       Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permission])
+  @@map("role_permissions")
+}
+
+model User {
+  id                 Int       @id @default(autoincrement())
+  name               String    @db.VarChar(160)
+  email              String    @unique @db.VarChar(190)
+  passwordHash       String    @db.VarChar(255)
+  // Legacy bcrypt ($2y$) hashes are kept and verified, then upgraded on login.
+  passwordAlgo       String    @default("bcrypt") @db.VarChar(20)
+  mustResetPassword  Boolean   @default(false)
+  kind               UserKind  @default(STAFF)
+  roleId             Int
+  managerId          Int?
+  clientId           Int?
+  active             Boolean   @default(true)
+  emailVerifiedAt    DateTime?
+  mfaSecret          String?   @db.VarChar(255)
+  mfaEnabled         Boolean   @default(false)
+  sessionVersion     Int       @default(1)
+  failedLoginCount   Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  avatarFileId       Int?
+  timezone           String    @default("Asia/Colombo") @db.VarChar(64)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  role               Role      @relation(fields: [roleId], references: [id])
+  manager            User?     @relation("UserManager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports            User[]    @relation("UserManager")
+  client             Client?   @relation("ClientPortalUsers", fields: [clientId], references: [id], onDelete: SetNull)
+
+  refreshTokens      RefreshToken[]
+  passwordResets     PasswordResetToken[]
+  preferences        UserPreference?
+  employee           Employee?
+  notifications      Notification[]
+  notificationPrefs  NotificationPreference[]
+  auditLogs          AuditLog[]
+  managedClients     Client[]               @relation("ClientAccountManager")
+  ownedLeads         Lead[]                 @relation("LeadOwner")
+  managedProjects    Project[]              @relation("ProjectManager")
+  projectMemberships ProjectMember[]
+  taskAssignments    TaskAssignee[]
+  createdTasks       Task[]                 @relation("TaskCreator")
+  comments           Comment[]
+  activities         Activity[]
+  timeEntries        TimeEntry[]
+  timesheets         Timesheet[]            @relation("TimesheetOwner")
+  reviewedTimesheets Timesheet[]            @relation("TimesheetReviewer")
+  attendance         AttendanceRecord[]
+  approvalRequests   ApprovalRequest[]      @relation("ApprovalRequester")
+  approvalSteps      ApprovalStep[]         @relation("ApprovalAssignee")
+  chatMemberships    ChatMember[]
+  chatMessages       ChatMessage[]
+  chatReactions      ChatReaction[]
+  journals           Journal[]              @relation("JournalCreator")
+  files              FileObject[]           @relation("FileUploader")
+  contentAssignments ContentAssignee[]
+  aiGenerations      AiGeneration[]
+  meetingsOrganized  Meeting[]              @relation("MeetingOrganizer")
+  meetingAttendance  MeetingAttendee[]
+  salesCalls         SalesCall[]
+  researchItems      ResearchItem[]         @relation("ResearchAuthor")
+  timeCorrections    TimeCorrection[]       @relation("CorrectionRequester")
+  socialTeams        SocialTeamMember[]
+  dashboards         DashboardWidget[]
+
+  @@index([roleId])
+  @@index([clientId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  tokenHash   String    @unique @db.Char(64)
+  familyId    String    @db.VarChar(64)
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  replacedBy  String?   @db.Char(64)
+  userAgent   String?   @db.VarChar(255)
+  ip          String?   @db.VarChar(64)
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}
+
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  tokenHash String    @unique @db.Char(64)
+  purpose   String    @default("reset") @db.VarChar(20)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model LoginAttempt {
+  id         Int      @id @default(autoincrement())
+  attemptKey String   @db.Char(64)
+  success    Boolean  @default(false)
+  createdAt  DateTime @default(now())
+
+  @@index([attemptKey, createdAt])
+  @@map("login_attempts")
+}
+
+model UserPreference {
+  userId      Int      @id
+  theme       String   @default("system") @db.VarChar(10)
+  sidebar     String   @default("expanded") @db.VarChar(12)
+  dashboard   Json?
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model DashboardWidget {
+  id        Int     @id @default(autoincrement())
+  userId    Int
+  widgetKey String  @db.VarChar(60)
+  position  Int     @default(0)
+  size      String  @default("md") @db.VarChar(4)
+  hidden    Boolean @default(false)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, widgetKey])
+  @@map("dashboard_widgets")
+}
+
+model Setting {
+  key       String   @id @db.VarChar(100)
+  value     String   @db.Text
+  isSecret  Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?
+  action     String   @db.VarChar(100)
+  entityType String   @db.VarChar(60)
+  entityId   String?  @db.VarChar(60)
+  details    Json?
+  ip         String?  @db.VarChar(64)
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model RecordVersion {
+  id         Int      @id @default(autoincrement())
+  entityType String   @db.VarChar(60)
+  entityId   Int
+  version    Int
+  actorId    Int?
+  snapshot   Json
+  createdAt  DateTime @default(now())
+
+  @@unique([entityType, entityId, version])
+  @@map("record_versions")
+}
+
+model LegacyIdMap {
+  id          Int      @id @default(autoincrement())
+  legacyTable String   @db.VarChar(60)
+  legacyId    String   @db.VarChar(120)
+  legacyType  String?  @db.VarChar(60)
+  newTable    String   @db.VarChar(60)
+  newId       String   @db.VarChar(60)
+  migratedAt  DateTime @default(now())
+
+  @@unique([legacyTable, legacyId, newTable])
+  @@index([newTable, newId])
+  @@map("legacy_id_map")
+}
+
+model NumberSequence {
+  name      String @id @db.VarChar(80)
+  nextValue Int
+
+  @@map("number_sequences")
+}
+
+model FileObject {
+  id           Int      @id @default(autoincrement())
+  entityType   String   @db.VarChar(60)
+  entityId     Int?
+  folderId     Int?
+  filename     String   @db.VarChar(255)
+  storageKey   String   @unique @db.VarChar(255)
+  storage      String   @default("local") @db.VarChar(20)
+  mime         String   @db.VarChar(120)
+  sizeBytes    Int
+  sha256       String?  @db.Char(64)
+  visibility   String   @default("internal") @db.VarChar(20)
+  uploadedById Int?
+  deletedAt    DateTime?
+  createdAt    DateTime @default(now())
+  uploadedBy   User?    @relation("FileUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  folder       Folder?  @relation(fields: [folderId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([folderId])
+  @@map("files")
+}
+
+model Folder {
+  id        Int          @id @default(autoincrement())
+  title     String       @db.VarChar(190)
+  parentId  Int?
+  scope     String       @default("Company") @db.VarChar(30)
+  memberIds Json?
+  seedKey   String?      @db.VarChar(60)
+  status    String       @default("Active") @db.VarChar(20)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  parent    Folder?      @relation("FolderTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children  Folder[]     @relation("FolderTree")
+  files     FileObject[]
+
+  @@map("folders")
+}
+
+// -----------------------------------------------------------------------------
+// Notifications, comments, activity, background jobs, integrations
+// -----------------------------------------------------------------------------
+
+model Notification {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  type       String    @default("general") @db.VarChar(60)
+  title      String    @db.VarChar(190)
+  body       String    @db.Text
+  entityType String?   @db.VarChar(60)
+  entityId   Int?
+  link       String?   @db.VarChar(255)
+  dedupeKey  String?   @db.VarChar(160)
+  readAt     DateTime?
+  emailedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id      Int     @id @default(autoincrement())
+  userId  Int
+  type    String  @db.VarChar(60)
+  inApp   Boolean @default(true)
+  email   Boolean @default(false)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, type])
+  @@map("notification_preferences")
+}
+
+model EscalationRule {
+  id             Int     @id @default(autoincrement())
+  eventType      String  @db.VarChar(60)
+  afterMinutes   Int
+  notifyRoleKey  String? @db.VarChar(80)
+  notifyManager  Boolean @default(true)
+  active         Boolean @default(true)
+
+  @@map("escalation_rules")
+}
+
+model EmailOutbox {
+  id        Int      @id @default(autoincrement())
+  eventKey  String   @unique @db.VarChar(160)
+  recipient String   @db.VarChar(254)
+  subject   String   @db.VarChar(190)
+  body      String   @db.Text
+  status    String   @default("queued") @db.VarChar(20)
+  attempts  Int      @default(0)
+  lastError String?  @db.VarChar(250)
+  sentAt    DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@map("email_outbox")
+}
+
+model Comment {
+  id         Int       @id @default(autoincrement())
+  entityType String    @db.VarChar(60)
+  entityId   Int
+  userId     Int
+  body       String    @db.Text
+  mentions   Json?
+  isInternal Boolean   @default(true)
+  editedAt   DateTime?
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@map("comments")
+}
+
+model Activity {
+  id         Int      @id @default(autoincrement())
+  entityType String   @db.VarChar(60)
+  entityId   Int
+  userId     Int?
+  kind       String   @default("note") @db.VarChar(40)
+  body       String   @db.Text
+  meta       Json?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@map("activities")
+}
+
+model Job {
+  id          Int       @id @default(autoincrement())
+  type        String    @db.VarChar(80)
+  payload     Json
+  uniqueKey   String?   @unique @db.VarChar(190)
+  status      JobStatus @default(PENDING)
+  runAt       DateTime  @default(now())
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  lockedBy    String?   @db.VarChar(80)
+  lockedAt    DateTime?
+  lastError   String?   @db.Text
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([status, runAt])
+  @@map("jobs")
+}
+
+model IntegrationSetting {
+  id         Int      @id @default(autoincrement())
+  provider   String   @unique @db.VarChar(40)
+  enabled    Boolean  @default(false)
+  // Non-secret configuration. Secrets live in environment variables or
+  // are stored AES-256-GCM encrypted in `secretBlob`.
+  config     Json?
+  secretBlob String?  @db.Text
+  updatedAt  DateTime @updatedAt
+
+  @@map("integration_settings")
+}
+
+model IntegrationRun {
+  id          Int      @id @default(autoincrement())
+  provider    String   @db.VarChar(40)
+  operation   String   @db.VarChar(80)
+  entityType  String?  @db.VarChar(60)
+  entityId    Int?
+  externalId  String?  @db.VarChar(190)
+  status      String   @db.VarChar(20)
+  request     Json?
+  response    Json?
+  error       String?  @db.Text
+  durationMs  Int?
+  createdAt   DateTime @default(now())
+
+  @@index([provider, createdAt])
+  @@index([entityType, entityId])
+  @@map("integration_runs")
+}
+
+// -----------------------------------------------------------------------------
+// Organisation and HR
+// -----------------------------------------------------------------------------
+
+model Department {
+  id          Int          @id @default(autoincrement())
+  name        String       @unique @db.VarChar(120)
+  code        String?      @unique @db.VarChar(20)
+  headId      Int?
+  parentId    Int?
+  active      Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  head        Employee?    @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
+  parent      Department?  @relation("DepartmentTree", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Department[] @relation("DepartmentTree")
+  employees   Employee[]   @relation("EmployeeDepartment")
+  projects    Project[]
+  chatThreads ChatThread[]
+  timeEntries TimeEntry[]
+
+  @@map("departments")
+}
+
+model Employee {
+  id              Int            @id @default(autoincrement())
+  employeeNo      String         @unique @db.VarChar(30)
+  userId          Int?           @unique
+  name            String         @db.VarChar(160)
+  email           String?        @db.VarChar(190)
+  phone           String?        @db.VarChar(40)
+  designation     String?        @db.VarChar(120)
+  employmentType  EmploymentType @default(FULL_TIME)
+  departmentId    Int?
+  reportsToId     Int?
+  startDate       DateTime?      @db.Date
+  probationEnd    DateTime?      @db.Date
+  endDate         DateTime?      @db.Date
+  status          String         @default("Active") @db.VarChar(20)
+  skills          Json?
+  commissionRate  Decimal?       @db.Decimal(5, 2)
+  notes           String?        @db.Text
+  archived        Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  user            User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  department      Department?    @relation("EmployeeDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  reportsTo       Employee?      @relation("EmployeeManager", fields: [reportsToId], references: [id], onDelete: SetNull)
+  directReports   Employee[]     @relation("EmployeeManager")
+  headOf          Department[]   @relation("DepartmentHead")
+  privateInfo     EmployeePrivate?
+  schedules       WorkSchedule[]
+  leaveRequests   LeaveRequest[]
+  reviews         EmployeeReview[] @relation("ReviewedEmployee")
+  labourRates     LabourRate[]
+  payslips        Payslip[]
+  courseAssigns   CourseAssignment[]
+  teamFees        TeamFee[]
+  teamPayments    TeamPayment[]
+  agreements      CommissionAgreement[]
+  journals        Journal[]
+  onboarding      EmployeeChecklistItem[]
+
+  @@index([departmentId])
+  @@map("employees")
+}
+
+/// Sensitive personal & payroll data — gated by the `employees.private` permission.
+model EmployeePrivate {
+  employeeId     Int       @id
+  legalName      String?   @db.VarChar(190)
+  nic            String?   @db.VarChar(30)
+  birthDate      DateTime? @db.Date
+  address        String?   @db.Text
+  emergencyName  String?   @db.VarChar(160)
+  emergencyPhone String?   @db.VarChar(40)
+  emergencyRel   String?   @db.VarChar(60)
+  education      String?   @db.Text
+  experience     String?   @db.Text
+  languages      String?   @db.VarChar(190)
+  bankName       String?   @db.VarChar(120)
+  bankBranch     String?   @db.VarChar(120)
+  accountName    String?   @db.VarChar(160)
+  accountNumber  String?   @db.VarChar(60)
+  bankDetails    String?   @db.Text
+  epfNumber      String?   @db.VarChar(40)
+  baseSalary     Decimal?  @db.Decimal(18, 2)
+  verifiedById   Int?
+  updatedAt      DateTime  @updatedAt
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_private")
+}
+
+model EmployeeChecklistItem {
+  id          Int       @id @default(autoincrement())
+  employeeId  Int
+  kind        String    @default("onboarding") @db.VarChar(20)
+  title       String    @db.VarChar(190)
+  done        Boolean   @default(false)
+  doneAt      DateTime?
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId])
+  @@map("employee_checklist_items")
+}
+
+model WorkSchedule {
+  id            Int      @id @default(autoincrement())
+  employeeId    Int
+  effectiveFrom DateTime @db.Date
+  weekdays      Json
+  startTime     String?  @db.VarChar(5)
+  endTime       String?  @db.VarChar(5)
+  breakMinutes  Int      @default(30)
+  dailyMinutes  Int      @default(480)
+  workMode      String   @default("Fixed hours") @db.VarChar(40)
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveFrom])
+  @@map("work_schedules")
+}
+
+model LeaveType {
+  id          Int            @id @default(autoincrement())
+  name        String         @unique @db.VarChar(60)
+  annualDays  Decimal        @default(0) @db.Decimal(5, 1)
+  paid        Boolean        @default(true)
+  active      Boolean        @default(true)
+  requests    LeaveRequest[]
+
+  @@map("leave_types")
+}
+
+model LeaveRequest {
+  id          Int            @id @default(autoincrement())
+  employeeId  Int
+  leaveTypeId Int
+  startDate   DateTime       @db.Date
+  endDate     DateTime       @db.Date
+  days        Decimal        @db.Decimal(5, 1)
+  reason      String?        @db.Text
+  status      ApprovalStatus @default(PENDING)
+  approvalId  Int?
+  createdAt   DateTime       @default(now())
+  employee    Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType      @relation(fields: [leaveTypeId], references: [id])
+
+  @@index([employeeId, startDate])
+  @@map("leave_requests")
+}
+
+model Holiday {
+  id    Int      @id @default(autoincrement())
+  date  DateTime @unique @db.Date
+  name  String   @db.VarChar(120)
+
+  @@map("holidays")
+}
+
+model EmployeeReview {
+  id          Int      @id @default(autoincrement())
+  employeeId  Int
+  reviewerId  Int?
+  period      String   @db.VarChar(20)
+  rating      Int?
+  quality     Int?
+  strengths   String?  @db.Text
+  improvements String? @db.Text
+  createdAt   DateTime @default(now())
+  employee    Employee @relation("ReviewedEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_reviews")
+}
+
+model CompanyPolicy {
+  id        Int      @id @default(autoincrement())
+  title     String   @db.VarChar(190)
+  body      String?  @db.Text
+  settings  Json?
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("company_policies")
+}
+
+model Course {
+  id          Int                @id @default(autoincrement())
+  title       String             @db.VarChar(190)
+  material    String?            @db.LongText
+  videoUrl    String?            @db.VarChar(255)
+  question    String?            @db.Text
+  choices     Json?
+  correct     Int?
+  practical   String?            @db.Text
+  version     Int                @default(1)
+  status      String             @default("Active") @db.VarChar(20)
+  createdAt   DateTime           @default(now())
+  assignments CourseAssignment[]
+
+  @@map("courses")
+}
+
+model CourseAssignment {
+  id          Int       @id @default(autoincrement())
+  courseId    Int
+  employeeId  Int
+  dueDate     DateTime? @db.Date
+  required    Boolean   @default(true)
+  status      String    @default("Assigned") @db.VarChar(20)
+  attempts    Int       @default(0)
+  startedAt   DateTime?
+  completedAt DateTime?
+  course      Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("course_assignments")
+}
+
+// -----------------------------------------------------------------------------
+// Time management
+// -----------------------------------------------------------------------------
+
+model AttendanceRecord {
+  id           Int       @id @default(autoincrement())
+  userId       Int
+  workDate     DateTime  @db.Date
+  clockInAt    DateTime
+  clockOutAt   DateTime?
+  breakMinutes Int       @default(0)
+  source       String    @default("web") @db.VarChar(20)
+  note         String?   @db.Text
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  breaks       AttendanceBreak[]
+
+  @@index([userId, workDate])
+  @@map("attendance_records")
+}
+
+model AttendanceBreak {
+  id           Int              @id @default(autoincrement())
+  attendanceId Int
+  startedAt    DateTime
+  endedAt      DateTime?
+  attendance   AttendanceRecord @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+
+  @@map("attendance_breaks")
+}
+
+model TimeEntry {
+  id                Int             @id @default(autoincrement())
+  userId            Int
+  departmentId      Int?
+  clientId          Int?
+  projectId         Int?
+  taskId            Int?
+  campaignId        Int?
+  contentItemId     Int?
+  serviceCategoryId Int?
+  timesheetId       Int?
+  description       String?         @db.Text
+  source            TimeEntrySource @default(TIMER)
+  status            TimeEntryStatus @default(STOPPED)
+  startedAt         DateTime
+  endedAt           DateTime?
+  durationMinutes   Int             @default(0)
+  billable          Boolean         @default(true)
+  overtime          Boolean         @default(false)
+  locked            Boolean         @default(false)
+  costAmount        Decimal?        @db.Decimal(18, 2)
+  billAmount        Decimal?        @db.Decimal(18, 2)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  user              User            @relation(fields: [userId], references: [id])
+  department        Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  client            Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  project           Project?        @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  task              Task?           @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  campaign          Campaign?       @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  contentItem       ContentItem?    @relation(fields: [contentItemId], references: [id], onDelete: SetNull)
+  serviceCategory   ServiceCategory? @relation(fields: [serviceCategoryId], references: [id], onDelete: SetNull)
+  timesheet         Timesheet?      @relation(fields: [timesheetId], references: [id], onDelete: SetNull)
+  segments          TimeSegment[]
+  corrections       TimeCorrection[]
+
+  @@index([userId, startedAt])
+  @@index([projectId])
+  @@index([taskId])
+  @@index([clientId])
+  @@index([status])
+  @@map("time_entries")
+}
+
+/// A running/paused timer is a list of segments; duration = sum of closed segments.
+/// Server timestamps only, so refreshes or disconnections never lose time.
+model TimeSegment {
+  id          Int       @id @default(autoincrement())
+  timeEntryId Int
+  startedAt   DateTime
+  endedAt     DateTime?
+  timeEntry   TimeEntry @relation(fields: [timeEntryId], references: [id], onDelete: Cascade)
+
+  @@index([timeEntryId])
+  @@map("time_segments")
+}
+
+model Timesheet {
+  id              Int             @id @default(autoincrement())
+  userId          Int
+  periodType      String          @default("weekly") @db.VarChar(10)
+  periodStart     DateTime        @db.Date
+  periodEnd       DateTime        @db.Date
+  status          TimesheetStatus @default(DRAFT)
+  totalMinutes    Int             @default(0)
+  billableMinutes Int             @default(0)
+  overtimeMinutes Int             @default(0)
+  submittedAt     DateTime?
+  reviewedById    Int?
+  reviewedAt      DateTime?
+  reviewNote      String?         @db.Text
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  user            User            @relation("TimesheetOwner", fields: [userId], references: [id])
+  reviewedBy      User?           @relation("TimesheetReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  entries         TimeEntry[]
+
+  @@unique([userId, periodType, periodStart])
+  @@map("timesheets")
+}
+
+model TimeCorrection {
+  id            Int            @id @default(autoincrement())
+  timeEntryId   Int
+  requestedById Int
+  reason        String         @db.Text
+  before        Json
+  after         Json
+  status        ApprovalStatus @default(PENDING)
+  decidedById   Int?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  timeEntry     TimeEntry      @relation(fields: [timeEntryId], references: [id], onDelete: Cascade)
+  requestedBy   User           @relation("CorrectionRequester", fields: [requestedById], references: [id])
+
+  @@map("time_corrections")
+}
+
+/// Effective-dated rates. Cost is restricted to `finance.labour_cost` permission.
+model LabourRate {
+  id                 Int      @id @default(autoincrement())
+  employeeId         Int
+  effectiveFrom      DateTime @db.Date
+  hourlyCost         Decimal  @db.Decimal(18, 2)
+  internalRate       Decimal? @db.Decimal(18, 2)
+  billingRate        Decimal? @db.Decimal(18, 2)
+  overtimeMultiplier Decimal  @default(1.5) @db.Decimal(4, 2)
+  createdAt          DateTime @default(now())
+  employee           Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, effectiveFrom])
+  @@map("labour_rates")
+}
+
+// -----------------------------------------------------------------------------
+// CRM, sales
+// -----------------------------------------------------------------------------
+
+model Industry {
+  id            Int              @id @default(autoincrement())
+  name          String           @unique @db.VarChar(120)
+  catalogueKey  String?          @db.VarChar(60)
+  subtypes      String?          @db.Text
+  notes         String?          @db.Text
+  createdAt     DateTime         @default(now())
+  clients       Client[]
+  leads         Lead[]
+  services      Service[]
+  packages      ServicePackage[]
+  demos         Demo[]
+  libraryItems  LibraryItem[]
+
+  @@map("industries")
+}
+
+model Client {
+  id               Int                 @id @default(autoincrement())
+  referenceNo      String              @unique @db.VarChar(40)
+  name             String              @db.VarChar(190)
+  industryId       Int?
+  email            String?             @db.VarChar(190)
+  phone            String?             @db.VarChar(40)
+  website          String?             @db.VarChar(255)
+  address          String?             @db.Text
+  tin              String?             @db.VarChar(40)
+  billingType      String?             @db.VarChar(30)
+  billingNotes     String?             @db.Text
+  billingEmail     String?             @db.VarChar(190)
+  budget           Decimal?            @db.Decimal(18, 2)
+  requirements     String?             @db.Text
+  accountManagerId Int?
+  sourceLeadId     Int?                @unique
+  status           String              @default("Active") @db.VarChar(20)
+  notes            String?             @db.Text
+  archived         Boolean             @default(false)
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  industry         Industry?           @relation(fields: [industryId], references: [id], onDelete: SetNull)
+  accountManager   User?               @relation("ClientAccountManager", fields: [accountManagerId], references: [id], onDelete: SetNull)
+  sourceLead       Lead?               @relation("LeadConvertedClient", fields: [sourceLeadId], references: [id], onDelete: SetNull)
+  portalUsers      User[]              @relation("ClientPortalUsers")
+  contacts         ClientContact[]
+  socialProfiles   ClientSocialProfile[]
+  subscriptions    ClientSubscription[]
+  customPackages   ServicePackage[]
+  projects         Project[]
+  invoices         Invoice[]
+  proposals        Proposal[]
+  quotations       Quotation[]
+  contracts        Contract[]
+  leads            Lead[]              @relation("LeadClient")
+  meetings         Meeting[]
+  socialProfile    SocialClientProfile?
+  marketingPlans   MarketingPlan[]
+  campaigns        Campaign[]
+  contentItems     ContentItem[]
+  researchItems    ResearchItem[]
+  socialAccounts   SocialAccount[]
+  adCampaigns      AdCampaign[]
+  reports          ClientReport[]
+  timeEntries      TimeEntry[]
+  journals         Journal[]
+  journalLines     JournalLine[]
+  expenses         Expense[]
+  billingSchedules BillingSchedule[]
+  chatThreads      ChatThread[]
+  deals            SalesDeal[]
+
+  @@index([industryId])
+  @@index([accountManagerId])
+  @@map("clients")
+}
+
+model ClientContact {
+  id         Int      @id @default(autoincrement())
+  clientId   Int
+  name       String   @db.VarChar(160)
+  role       String?  @db.VarChar(120)
+  email      String?  @db.VarChar(190)
+  phone      String?  @db.VarChar(40)
+  isPrimary  Boolean  @default(false)
+  isApprover Boolean  @default(false)
+  client     Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+  @@map("client_contacts")
+}
+
+model ClientSocialProfile {
+  id       Int     @id @default(autoincrement())
+  clientId Int
+  platform String  @db.VarChar(30)
+  url      String  @db.VarChar(255)
+  handle   String? @db.VarChar(120)
+  client   Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@map("client_social_profiles")
+}
+
+model PipelineStage {
+  id          Int     @id @default(autoincrement())
+  key         String  @unique @db.VarChar(40)
+  name        String  @db.VarChar(60)
+  position    Int
+  probability Int     @default(0)
+  isWon       Boolean @default(false)
+  isLost      Boolean @default(false)
+  leads       Lead[]
+
+  @@map("pipeline_stages")
+}
+
+model Lead {
+  id               Int            @id @default(autoincrement())
+  referenceNo      String         @unique @db.VarChar(40)
+  name             String         @db.VarChar(190)
+  contactPerson    String?        @db.VarChar(190)
+  phone            String?        @db.VarChar(40)
+  email            String?        @db.VarChar(190)
+  industryId       Int?
+  packageId        Int?
+  stageId          Int
+  source           String?        @db.VarChar(60)
+  department       String?        @db.VarChar(60)
+  budget           Decimal?       @db.Decimal(18, 2)
+  winProbability   Int?
+  requirements     String?        @db.Text
+  nextFollowUpAt   DateTime?
+  lostReason       String?        @db.Text
+  lostAt           DateTime?      @db.Date
+  holdUntil        DateTime?      @db.Date
+  ownerId          Int?
+  clientId         Int?
+  notes            String?        @db.Text
+  selectedServices Json?
+  archived         Boolean        @default(false)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  industry         Industry?      @relation(fields: [industryId], references: [id], onDelete: SetNull)
+  package          ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  stage            PipelineStage  @relation(fields: [stageId], references: [id])
+  owner            User?          @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  client           Client?        @relation("LeadClient", fields: [clientId], references: [id], onDelete: SetNull)
+  convertedClient  Client?        @relation("LeadConvertedClient")
+  proposals        Proposal[]
+  quotations       Quotation[]
+  salesCalls       SalesCall[]
+  meetings         Meeting[]
+  deals            SalesDeal[]
+
+  @@index([stageId])
+  @@index([ownerId])
+  @@index([nextFollowUpAt])
+  @@map("leads")
+}
+
+model LeadImportBatch {
+  id        Int      @id @default(autoincrement())
+  token     String   @unique @db.Char(64)
+  userId    Int
+  payload   Json
+  result    Json?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@map("lead_import_batches")
+}
+
+model Quotation {
+  id          Int             @id @default(autoincrement())
+  number      String          @unique @db.VarChar(40)
+  leadId      Int?
+  clientId    Int?
+  packageId   Int?
+  title       String          @db.VarChar(190)
+  currency    String          @default("LKR") @db.Char(3)
+  subtotal    Decimal         @default(0) @db.Decimal(18, 2)
+  discount    Decimal         @default(0) @db.Decimal(18, 2)
+  taxAmount   Decimal         @default(0) @db.Decimal(18, 2)
+  total       Decimal         @default(0) @db.Decimal(18, 2)
+  validUntil  DateTime?       @db.Date
+  status      String          @default("Draft") @db.VarChar(20)
+  terms       String?         @db.Text
+  createdById Int?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  lead        Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client      Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  package     ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  items       QuotationItem[]
+
+  @@map("quotations")
+}
+
+model QuotationItem {
+  id          Int       @id @default(autoincrement())
+  quotationId Int
+  serviceId   Int?
+  description String    @db.VarChar(255)
+  quantity    Decimal   @default(1) @db.Decimal(12, 3)
+  unitPrice   Decimal   @db.Decimal(18, 2)
+  discount    Decimal   @default(0) @db.Decimal(18, 2)
+  taxRate     Decimal   @default(0) @db.Decimal(5, 2)
+  lineTotal   Decimal   @db.Decimal(18, 2)
+  quotation   Quotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  service     Service?  @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  @@map("quotation_items")
+}
+
+model Proposal {
+  id               Int             @id @default(autoincrement())
+  referenceNo      String          @unique @db.VarChar(40)
+  name             String          @db.VarChar(190)
+  leadId           Int?
+  clientId         Int?
+  packageId        Int?
+  industryId       Int?
+  proposalUrl      String?         @db.VarChar(255)
+  amount           Decimal?        @db.Decimal(18, 2)
+  status           String          @default("Draft") @db.VarChar(20)
+  validUntil       DateTime?       @db.Date
+  scope            String?         @db.Text
+  paymentTerms     String?         @db.Text
+  department       String?         @db.VarChar(60)
+  serviceCategory  String?         @db.VarChar(60)
+  notes            String?         @db.Text
+  selectedServices Json?
+  version          Int             @default(1)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  lead             Lead?           @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client           Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  package          ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  projects         Project[]
+
+  @@map("proposals")
+}
+
+model Contract {
+  id              Int       @id @default(autoincrement())
+  clientId        Int?
+  projectId       Int?
+  title           String    @db.VarChar(190)
+  department      String?   @db.VarChar(60)
+  startDate       DateTime? @db.Date
+  endDate         DateTime? @db.Date
+  serviceFee      Decimal?  @db.Decimal(18, 2)
+  adBudget        Decimal?  @db.Decimal(18, 2)
+  terms           String?   @db.Text
+  evidenceRef     String?   @db.VarChar(120)
+  assignedUserIds Json?
+  status          String    @default("Draft") @db.VarChar(20)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  client          Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  project         Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@map("contracts")
+}
+
+model SalesDeal {
+  id          Int       @id @default(autoincrement())
+  title       String    @db.VarChar(190)
+  leadId      Int?
+  clientId    Int?
+  ownerUserId Int?
+  employeeId  Int?
+  projectId   Int?
+  value       Decimal   @default(0) @db.Decimal(18, 2)
+  probability Int       @default(0)
+  status      String    @default("Open") @db.VarChar(20)
+  closedAt    DateTime?
+  lostReason  String?   @db.Text
+  data        Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  lead        Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  client      Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@map("sales_deals")
+}
+
+model SalesCall {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  leadId     Int?
+  callAt     DateTime
+  duration   Int       @default(0)
+  outcome    String?   @db.VarChar(60)
+  notes      String?   @db.Text
+  status     String    @default("Submitted") @db.VarChar(20)
+  reviewNote String?   @db.Text
+  rate       Decimal   @default(0) @db.Decimal(18, 2)
+  reviewerId Int?
+  data       Json?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id])
+  lead       Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([userId, callAt])
+  @@map("sales_calls")
+}
+
+model SalesRate {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  startDate DateTime @db.Date
+  ratePerCall Decimal @db.Decimal(18, 2)
+  target    Int?
+  hours     Decimal? @db.Decimal(5, 2)
+  cycle     String   @default("Weekly") @db.VarChar(20)
+  note      String?  @db.Text
+
+  @@index([userId, startDate])
+  @@map("sales_rates")
+}
+
+model SalesTarget {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  periodStart DateTime @db.Date
+  periodEnd   DateTime @db.Date
+  metric      String   @default("revenue") @db.VarChar(20)
+  target      Decimal  @db.Decimal(18, 2)
+
+  @@unique([userId, metric, periodStart])
+  @@map("sales_targets")
+}
+
+model SalesCommission {
+  id            Int      @id @default(autoincrement())
+  employeeId    Int?
+  sourceType    String   @db.VarChar(30)
+  sourceId      Int?
+  amount        Decimal  @db.Decimal(18, 2)
+  journalId     Int?
+  paidJournalId Int?
+  voidJournalId Int?
+  status        String   @default("Accrued") @db.VarChar(20)
+  createdAt     DateTime @default(now())
+
+  @@map("sales_commissions")
+}
+
+model MessageTemplate {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(120)
+  channel   String   @default("whatsapp") @db.VarChar(20)
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@map("message_templates")
+}
+
+model LibraryItem {
+  id              Int       @id @default(autoincrement())
+  name            String    @db.VarChar(190)
+  category        String?   @db.VarChar(60)
+  industryId      Int?
+  serviceCategory String?   @db.VarChar(60)
+  audience        String?   @db.VarChar(60)
+  body            String?   @db.LongText
+  url             String?   @db.VarChar(255)
+  createdAt       DateTime  @default(now())
+  industry        Industry? @relation(fields: [industryId], references: [id], onDelete: SetNull)
+
+  @@map("library_items")
+}
+
+model Demo {
+  id         Int       @id @default(autoincrement())
+  name       String    @db.VarChar(190)
+  industryId Int?
+  url        String    @db.VarChar(255)
+  notes      String?   @db.Text
+  industry   Industry? @relation(fields: [industryId], references: [id], onDelete: SetNull)
+
+  @@map("demos")
+}
+
+model Meeting {
+  id            Int               @id @default(autoincrement())
+  title         String            @db.VarChar(190)
+  clientId      Int?
+  leadId        Int?
+  projectId     Int?
+  organizerId   Int
+  startAt       DateTime
+  endAt         DateTime
+  location      String?           @db.VarChar(255)
+  notes         String?           @db.Text
+  googleEventId String?           @db.VarChar(190)
+  createdAt     DateTime          @default(now())
+  client        Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  lead          Lead?             @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  project       Project?          @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  organizer     User              @relation("MeetingOrganizer", fields: [organizerId], references: [id])
+  attendees     MeetingAttendee[]
+
+  @@index([startAt])
+  @@map("meetings")
+}
+
+model MeetingAttendee {
+  meetingId Int
+  userId    Int
+  meeting   Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
+  @@map("meeting_attendees")
+}
+
+// -----------------------------------------------------------------------------
+// Service catalogue and packages
+// -----------------------------------------------------------------------------
+
+model ServiceCategory {
+  id          Int         @id @default(autoincrement())
+  name        String      @unique @db.VarChar(80)
+  description String?     @db.Text
+  departmentKey String?   @db.VarChar(60)
+  active      Boolean     @default(true)
+  position    Int         @default(0)
+  services    Service[]
+  timeEntries TimeEntry[]
+  templates   ProjectTemplate[]
+
+  @@map("service_categories")
+}
+
+model TaxRate {
+  id       Int       @id @default(autoincrement())
+  name     String    @unique @db.VarChar(60)
+  rate     Decimal   @db.Decimal(5, 2)
+  accountCode String @default("2200") @db.VarChar(20)
+  active   Boolean   @default(true)
+  services Service[]
+
+  @@map("tax_rates")
+}
+
+model Service {
+  id               Int                  @id @default(autoincrement())
+  code             String?              @unique @db.VarChar(40)
+  name             String               @db.VarChar(190)
+  categoryId       Int?
+  industryId       Int?
+  description      String?              @db.Text
+  basis            String               @default("one-time") @db.VarChar(20)
+  priceType        String               @default("Fixed") @db.VarChar(20)
+  standardPrice    Decimal              @default(0) @db.Decimal(18, 2)
+  allowCustomPrice Boolean              @default(true)
+  durationDays     Int?
+  deliverables     Json?
+  requiredRoles    Json?
+  taxRateId        Int?
+  terms            String?              @db.Text
+  isAddon          Boolean              @default(false)
+  templateId       Int?
+  status           String               @default("Active") @db.VarChar(20)
+  priceVersion     String?              @db.VarChar(40)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  category         ServiceCategory?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  industry         Industry?            @relation(fields: [industryId], references: [id], onDelete: SetNull)
+  taxRate          TaxRate?             @relation(fields: [taxRateId], references: [id], onDelete: SetNull)
+  template         ProjectTemplate?     @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  packageItems     ServicePackageItem[]
+  quotationItems   QuotationItem[]
+  invoiceItems     InvoiceItem[]
+
+  @@index([categoryId])
+  @@map("services")
+}
+
+model ServicePackage {
+  id              Int                  @id @default(autoincrement())
+  code            String?              @unique @db.VarChar(40)
+  name            String               @db.VarChar(190)
+  kind            String               @default("standard") @db.VarChar(20)
+  clientId        Int?
+  industryId      Int?
+  serviceCategory String?              @db.VarChar(60)
+  tier            String?              @db.VarChar(40)
+  billingCycle    String               @default("one-time") @db.VarChar(20)
+  priceType       String               @default("Fixed") @db.VarChar(20)
+  price           Decimal              @default(0) @db.Decimal(18, 2)
+  discount        Decimal              @default(0) @db.Decimal(18, 2)
+  promoLabel      String?              @db.VarChar(120)
+  validFrom       DateTime?            @db.Date
+  validUntil      DateTime?            @db.Date
+  features        String?              @db.Text
+  idealFor        String?              @db.Text
+  exclusions      String?              @db.Text
+  terms           String?              @db.Text
+  deliverables    Json?
+  priceVersion    String?              @db.VarChar(40)
+  status          String               @default("Active") @db.VarChar(20)
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  client          Client?              @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  industry        Industry?            @relation(fields: [industryId], references: [id], onDelete: SetNull)
+  items           ServicePackageItem[]
+  subscriptions   ClientSubscription[]
+  leads           Lead[]
+  proposals       Proposal[]
+  quotations      Quotation[]
+  projects        Project[]
+
+  @@map("service_packages")
+}
+
+model ServicePackageItem {
+  id        Int            @id @default(autoincrement())
+  packageId Int
+  serviceId Int
+  quantity  Decimal        @default(1) @db.Decimal(12, 3)
+  unitPrice Decimal?       @db.Decimal(18, 2)
+  isAddon   Boolean        @default(false)
+  package   ServicePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  service   Service        @relation(fields: [serviceId], references: [id])
+
+  @@unique([packageId, serviceId])
+  @@map("service_package_items")
+}
+
+model ClientSubscription {
+  id            Int             @id @default(autoincrement())
+  clientId      Int
+  packageId     Int
+  status        String          @default("Active") @db.VarChar(20)
+  billingCycle  String          @default("monthly") @db.VarChar(20)
+  price         Decimal         @db.Decimal(18, 2)
+  startDate     DateTime        @db.Date
+  endDate       DateTime?       @db.Date
+  renewalDate   DateTime?       @db.Date
+  autoRenew     Boolean         @default(false)
+  replacesId    Int?
+  amendments    Json?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  client        Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  package       ServicePackage  @relation(fields: [packageId], references: [id])
+  projects      Project[]
+  invoices      Invoice[]
+
+  @@index([clientId])
+  @@index([renewalDate])
+  @@map("client_subscriptions")
+}
+
+// -----------------------------------------------------------------------------
+// Projects
+// -----------------------------------------------------------------------------
+
+model ProjectTemplate {
+  id                Int                   @id @default(autoincrement())
+  name              String                @unique @db.VarChar(120)
+  projectType       String                @db.VarChar(40)
+  serviceCategoryId Int?
+  description       String?               @db.Text
+  active            Boolean               @default(true)
+  createdAt         DateTime              @default(now())
+  serviceCategory   ServiceCategory?      @relation(fields: [serviceCategoryId], references: [id], onDelete: SetNull)
+  tasks             ProjectTemplateTask[]
+  services          Service[]
+
+  @@map("project_templates")
+}
+
+model ProjectTemplateTask {
+  id             Int             @id @default(autoincrement())
+  templateId     Int
+  position       Int
+  phase          String?         @db.VarChar(80)
+  title          String          @db.VarChar(190)
+  description    String?         @db.Text
+  roleKey        String?         @db.VarChar(80)
+  offsetDays     Int             @default(0)
+  durationDays   Int             @default(1)
+  estimatedHours Decimal         @default(0) @db.Decimal(8, 2)
+  weight         Int             @default(1)
+  isMilestone    Boolean         @default(false)
+  requiresApproval Boolean       @default(false)
+  dependsOn      Json?
+  template       ProjectTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@map("project_template_tasks")
+}
+
+model Project {
+  id                 Int             @id @default(autoincrement())
+  referenceNo        String          @unique @db.VarChar(40)
+  name               String          @db.VarChar(190)
+  projectType        String          @default("custom") @db.VarChar(40)
+  clientId           Int?
+  managerId          Int?
+  departmentId       Int?
+  packageId          Int?
+  subscriptionId     Int?
+  proposalId         Int?
+  templateId         Int?
+  description        String?         @db.Text
+  objectives         String?         @db.Text
+  scope              String?         @db.Text
+  acceptanceCriteria String?         @db.Text
+  requirements       String?         @db.Text
+  startDate          DateTime?       @db.Date
+  dueDate            DateTime?       @db.Date
+  contractValue      Decimal         @default(0) @db.Decimal(18, 2)
+  budget             Decimal         @default(0) @db.Decimal(18, 2)
+  estimatedHours     Decimal         @default(0) @db.Decimal(10, 2)
+  priority           Priority        @default(NORMAL)
+  status             String          @default("Planning") @db.VarChar(30)
+  progress           Decimal         @default(0) @db.Decimal(5, 2)
+  warrantyEndsAt     DateTime?       @db.Date
+  closedAt           DateTime?
+  boardLists         Json?
+  notes              String?         @db.Text
+  archived           Boolean         @default(false)
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  client             Client?         @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  manager            User?           @relation("ProjectManager", fields: [managerId], references: [id], onDelete: SetNull)
+  department         Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  package            ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  subscription       ClientSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  proposal           Proposal?       @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  members            ProjectMember[]
+  tasks              Task[]
+  milestones         Milestone[]
+  risks              ProjectRisk[]
+  changeRequests     ChangeRequest[]
+  checklist          ProjectChecklistItem[]
+  invoices           Invoice[]
+  expenses           Expense[]
+  journalLines       JournalLine[]
+  timeEntries        TimeEntry[]
+  contracts          Contract[]
+  campaigns          Campaign[]
+  contentItems       ContentItem[]
+  meetings           Meeting[]
+  chatThreads        ChatThread[]
+  billingSchedules   BillingSchedule[]
+  deals              SalesDeal[]
+  marketingPlans     MarketingPlan[]
+
+  @@index([clientId])
+  @@index([managerId])
+  @@index([status])
+  @@map("projects")
+}
+
+model ProjectMember {
+  projectId Int
+  userId    Int
+  role      String  @default("member") @db.VarChar(30)
+  allocationPct Int @default(100)
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@map("project_members")
+}
+
+model Milestone {
+  id               Int       @id @default(autoincrement())
+  projectId        Int
+  name             String    @db.VarChar(190)
+  description      String?   @db.Text
+  dueDate          DateTime? @db.Date
+  weight           Int       @default(1)
+  completionRule   String?   @db.Text
+  requiresApproval Boolean   @default(false)
+  paymentAmount    Decimal?  @db.Decimal(18, 2)
+  status           String    @default("Pending") @db.VarChar(20)
+  responsibleIds   Json?
+  dependsOnId      Int?
+  completedAt      DateTime?
+  approvedById     Int?
+  position         Int       @default(0)
+  project          Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  dependsOn        Milestone? @relation("MilestoneDependency", fields: [dependsOnId], references: [id], onDelete: SetNull)
+  dependents       Milestone[] @relation("MilestoneDependency")
+  tasks            Task[]
+  invoices         Invoice[]
+
+  @@index([projectId])
+  @@map("milestones")
+}
+
+model Task {
+  id              Int       @id @default(autoincrement())
+  referenceNo     String?   @unique @db.VarChar(40)
+  projectId       Int?
+  parentId        Int?
+  milestoneId     Int?
+  contentItemId   Int?
+  title           String    @db.VarChar(255)
+  description     String?   @db.Text
+  status          String    @default("To do") @db.VarChar(30)
+  boardColumn     String?   @db.VarChar(120)
+  priority        Priority  @default(NORMAL)
+  startDate       DateTime? @db.Date
+  dueDate         DateTime? @db.Date
+  dueTime         String?   @db.VarChar(5)
+  estimatedHours  Decimal   @default(0) @db.Decimal(8, 2)
+  actualMinutes   Int       @default(0)
+  completionPct   Int       @default(0)
+  weight          Int       @default(1)
+  requiresApproval Boolean  @default(false)
+  approvalStatus  String?   @db.VarChar(20)
+  recurrenceRule  String?   @db.VarChar(120)
+  tags            Json?
+  checklist       Json?
+  position        Int       @default(0)
+  legacyMeta      Json?
+  completedAt     DateTime?
+  createdById     Int?
+  archived        Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  project         Project?  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  parent          Task?     @relation("Subtasks", fields: [parentId], references: [id], onDelete: Cascade)
+  subtasks        Task[]    @relation("Subtasks")
+  milestone       Milestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  contentItem     ContentItem? @relation(fields: [contentItemId], references: [id], onDelete: SetNull)
+  createdBy       User?     @relation("TaskCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  assignees       TaskAssignee[]
+  dependencies    TaskDependency[] @relation("TaskDependent")
+  dependents      TaskDependency[] @relation("TaskPrerequisite")
+  timeEntries     TimeEntry[]
+
+  @@index([projectId, status])
+  @@index([dueDate])
+  @@index([parentId])
+  @@map("tasks")
+}
+
+model TaskAssignee {
+  taskId Int
+  userId Int
+  role   String @default("assignee") @db.VarChar(20)
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, userId, role])
+  @@index([userId])
+  @@map("task_assignees")
+}
+
+model TaskDependency {
+  taskId      Int
+  dependsOnId Int
+  type        String @default("finish_to_start") @db.VarChar(20)
+  task        Task   @relation("TaskDependent", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOn   Task   @relation("TaskPrerequisite", fields: [dependsOnId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, dependsOnId])
+  @@map("task_dependencies")
+}
+
+model ProjectRisk {
+  id          Int       @id @default(autoincrement())
+  projectId   Int
+  kind        String    @default("risk") @db.VarChar(20)
+  category    String?   @db.VarChar(40)
+  title       String    @db.VarChar(190)
+  description String?   @db.Text
+  severity    Int       @default(2)
+  probability Int       @default(2)
+  ownerId     Int?
+  plan        String?   @db.Text
+  dueDate     DateTime? @db.Date
+  status      String    @default("Open") @db.VarChar(20)
+  createdAt   DateTime  @default(now())
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_risks")
+}
+
+model ChangeRequest {
+  id              Int            @id @default(autoincrement())
+  projectId       Int
+  title           String         @db.VarChar(190)
+  reason          String?        @db.Text
+  originalScope   String?        @db.Text
+  additionalScope String?        @db.Text
+  estimatedCost   Decimal        @default(0) @db.Decimal(18, 2)
+  estimatedHours  Decimal        @default(0) @db.Decimal(8, 2)
+  deadlineImpactDays Int         @default(0)
+  internalStatus  ApprovalStatus @default(PENDING)
+  clientStatus    ApprovalStatus @default(PENDING)
+  implementation  String         @default("Not started") @db.VarChar(20)
+  requestedBy     String?        @db.VarChar(160)
+  createdAt       DateTime       @default(now())
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("change_requests")
+}
+
+model ProjectChecklistItem {
+  id        Int       @id @default(autoincrement())
+  projectId Int
+  kind      String    @default("handover") @db.VarChar(20)
+  title     String    @db.VarChar(190)
+  done      Boolean   @default(false)
+  doneAt    DateTime?
+  doneById  Int?
+  notes     String?   @db.Text
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("project_checklist_items")
+}
+
+// -----------------------------------------------------------------------------
+// Approvals (unified approval centre)
+// -----------------------------------------------------------------------------
+
+model ApprovalPolicy {
+  id        Int                   @id @default(autoincrement())
+  type      String                @unique @db.VarChar(40)
+  name      String                @db.VarChar(120)
+  active    Boolean               @default(true)
+  stages    ApprovalPolicyStage[]
+
+  @@map("approval_policies")
+}
+
+model ApprovalPolicyStage {
+  id         Int            @id @default(autoincrement())
+  policyId   Int
+  position   Int
+  name       String         @db.VarChar(120)
+  roleKey    String?        @db.VarChar(80)
+  userId     Int?
+  useManager Boolean        @default(false)
+  useClient  Boolean        @default(false)
+  dueHours   Int            @default(48)
+  policy     ApprovalPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyId, position])
+  @@map("approval_policy_stages")
+}
+
+model ApprovalRequest {
+  id            Int            @id @default(autoincrement())
+  type          String         @db.VarChar(40)
+  entityType    String         @db.VarChar(60)
+  entityId      Int
+  title         String         @db.VarChar(255)
+  summary       String?        @db.Text
+  requestedById Int
+  currentStage  Int            @default(1)
+  totalStages   Int            @default(1)
+  status        ApprovalStatus @default(PENDING)
+  dueAt         DateTime?
+  // Hash of the approved payload; any later change invalidates approval.
+  payloadHash   String?        @db.Char(64)
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  requestedBy   User           @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  steps         ApprovalStep[]
+
+  @@index([entityType, entityId])
+  @@index([status, type])
+  @@map("approval_requests")
+}
+
+model ApprovalStep {
+  id         Int             @id @default(autoincrement())
+  requestId  Int
+  stage      Int
+  name       String          @db.VarChar(120)
+  assigneeId Int?
+  roleKey    String?         @db.VarChar(80)
+  isClient   Boolean         @default(false)
+  decision   ApprovalStatus  @default(PENDING)
+  comment    String?         @db.Text
+  decidedById Int?
+  decidedAt  DateTime?
+  dueAt      DateTime?
+  request    ApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  assignee   User?           @relation("ApprovalAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+
+  @@index([assigneeId, decision])
+  @@map("approval_steps")
+}
+
+// -----------------------------------------------------------------------------
+// Social media management
+// -----------------------------------------------------------------------------
+
+model SocialClientProfile {
+  id                  Int      @id @default(autoincrement())
+  clientId            Int      @unique
+  businessDescription String?  @db.Text
+  targetAudience      String?  @db.Text
+  targetLocations     String?  @db.Text
+  objectives          String?  @db.Text
+  competitors         String?  @db.Text
+  brandGuidelines     String?  @db.Text
+  brandColours        Json?
+  typography          String?  @db.VarChar(190)
+  adLanguage          String?  @db.VarChar(120)
+  monthlyBudget       Decimal? @db.Decimal(18, 2)
+  adBudget            Decimal? @db.Decimal(18, 2)
+  packageId           Int?
+  timezone            String   @default("Asia/Colombo") @db.VarChar(64)
+  status              String   @default("Onboarding") @db.VarChar(20)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  client              Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  team                SocialTeamMember[]
+
+  @@map("social_client_profiles")
+}
+
+model SocialTeamMember {
+  profileId Int
+  userId    Int
+  role      String              @db.VarChar(30)
+  profile   SocialClientProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([profileId, userId, role])
+  @@map("social_team_members")
+}
+
+model MarketingPlan {
+  id                 Int        @id @default(autoincrement())
+  clientId           Int
+  projectId          Int?
+  month              String     @db.Char(7)
+  cycleStart         DateTime?  @db.Date
+  weeks              Int?
+  objectives         String?    @db.Text
+  strategy           String?    @db.Text
+  contentPillars     Json?
+  audienceResearch   String?    @db.Text
+  competitorResearch String?    @db.Text
+  trends             String?    @db.Text
+  promotions         String?    @db.Text
+  productPriorities  String?    @db.Text
+  postingFrequency   String?    @db.VarChar(120)
+  budget             Decimal?   @db.Decimal(18, 2)
+  kpis               Json?
+  status             String     @default("Draft") @db.VarChar(20)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  client             Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project            Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  deliverables       PlanDeliverable[]
+  campaigns          Campaign[]
+  contentItems       ContentItem[]
+
+  @@unique([clientId, month, projectId])
+  @@map("marketing_plans")
+}
+
+model PlanDeliverable {
+  id            Int           @id @default(autoincrement())
+  planId        Int
+  contentTypeId Int
+  quantity      Int
+  plan          MarketingPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  contentType   ContentType   @relation(fields: [contentTypeId], references: [id])
+
+  @@unique([planId, contentTypeId])
+  @@map("plan_deliverables")
+}
+
+model ContentType {
+  id           Int               @id @default(autoincrement())
+  key          String            @unique @db.VarChar(40)
+  name         String            @db.VarChar(80)
+  defaultHours Decimal           @default(2) @db.Decimal(6, 2)
+  active       Boolean           @default(true)
+  deliverables PlanDeliverable[]
+  items        ContentItem[]
+
+  @@map("content_types")
+}
+
+model Campaign {
+  id          Int           @id @default(autoincrement())
+  clientId    Int
+  planId      Int?
+  projectId   Int?
+  name        String        @db.VarChar(190)
+  objective   String?       @db.Text
+  platforms   Json?
+  startDate   DateTime?     @db.Date
+  endDate     DateTime?     @db.Date
+  status      String        @default("Planned") @db.VarChar(20)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  client      Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  plan        MarketingPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  project     Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  contentItems ContentItem[]
+  adCampaigns AdCampaign[]
+  research    ResearchItem[]
+  timeEntries TimeEntry[]
+
+  @@map("campaigns")
+}
+
+model Workflow {
+  id          Int                  @id @default(autoincrement())
+  key         String               @unique @db.VarChar(60)
+  entityType  String               @db.VarChar(40)
+  name        String               @db.VarChar(120)
+  isDefault   Boolean              @default(false)
+  states      WorkflowState[]
+  transitions WorkflowTransition[]
+
+  @@map("workflows")
+}
+
+model WorkflowState {
+  id         Int      @id @default(autoincrement())
+  workflowId Int
+  key        String   @db.VarChar(40)
+  label      String   @db.VarChar(80)
+  position   Int
+  category   String   @default("active") @db.VarChar(20)
+  isInitial  Boolean  @default(false)
+  isTerminal Boolean  @default(false)
+  workflow   Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, key])
+  @@map("workflow_states")
+}
+
+model WorkflowTransition {
+  id              Int      @id @default(autoincrement())
+  workflowId      Int
+  fromKey         String   @db.VarChar(40)
+  toKey           String   @db.VarChar(40)
+  permission      String   @db.VarChar(120)
+  requiresComment Boolean  @default(false)
+  workflow        Workflow @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, fromKey, toKey])
+  @@map("workflow_transitions")
+}
+
+model ContentItem {
+  id               Int            @id @default(autoincrement())
+  clientId         Int
+  campaignId       Int?
+  projectId        Int?
+  planId           Int?
+  contentTypeId    Int
+  workflowKey      String         @default("social_content") @db.VarChar(60)
+  statusKey        String         @default("requested") @db.VarChar(40)
+  title            String         @db.VarChar(190)
+  platforms        Json
+  objective        String?        @db.Text
+  brief            String?        @db.Text
+  headline         String?        @db.VarChar(255)
+  caption          String?        @db.Text
+  hashtags         String?        @db.Text
+  callToAction     String?        @db.VarChar(190)
+  internalDeadline DateTime?
+  clientDeadline   DateTime?
+  publishAt        DateTime?
+  timezone         String         @default("Asia/Colombo") @db.VarChar(64)
+  priority         Priority       @default(NORMAL)
+  version          Int            @default(1)
+  approvedVersion  Int?
+  approvalHash     String?        @db.Char(64)
+  publishedAt      DateTime?
+  publishedUrl     String?        @db.VarChar(255)
+  archived         Boolean        @default(false)
+  createdById      Int?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  client           Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  campaign         Campaign?      @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  project          Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  plan             MarketingPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  contentType      ContentType    @relation(fields: [contentTypeId], references: [id])
+  assignees        ContentAssignee[]
+  versions         ContentVersion[]
+  research         ContentResearch[]
+  publishJobs      PublishJob[]
+  aiGenerations    AiGeneration[]
+  metrics          AdMetric[]
+  tasks            Task[]
+  timeEntries      TimeEntry[]
+
+  @@index([clientId, publishAt])
+  @@index([statusKey])
+  @@map("content_items")
+}
+
+model ContentAssignee {
+  contentItemId Int
+  userId        Int
+  role          String      @default("designer") @db.VarChar(30)
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([contentItemId, userId, role])
+  @@map("content_assignees")
+}
+
+model ContentVersion {
+  id            Int         @id @default(autoincrement())
+  contentItemId Int
+  version       Int
+  headline      String?     @db.VarChar(255)
+  caption       String?     @db.Text
+  hashtags      String?     @db.Text
+  assetFileIds  Json?
+  note          String?     @db.Text
+  source        String      @default("upload") @db.VarChar(20)
+  createdById   Int?
+  createdAt     DateTime    @default(now())
+  contentItem   ContentItem @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@unique([contentItemId, version])
+  @@map("content_versions")
+}
+
+model ResearchItem {
+  id          Int       @id @default(autoincrement())
+  clientId    Int?
+  campaignId  Int?
+  kind        String    @db.VarChar(40)
+  title       String    @db.VarChar(190)
+  summary     String?   @db.Text
+  findings    String?   @db.LongText
+  angles      String?   @db.Text
+  sourceUrls  Json?
+  validUntil  DateTime? @db.Date
+  status      String    @default("Draft") @db.VarChar(20)
+  authorId    Int
+  approvedById Int?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  client      Client?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  campaign    Campaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  author      User      @relation("ResearchAuthor", fields: [authorId], references: [id])
+  contentLinks ContentResearch[]
+
+  @@map("research_items")
+}
+
+model ContentResearch {
+  contentItemId Int
+  researchId    Int
+  contentItem   ContentItem  @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  research      ResearchItem @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  @@id([contentItemId, researchId])
+  @@map("content_research")
+}
+
+model PromptTemplate {
+  id        Int      @id @default(autoincrement())
+  key       String   @unique @db.VarChar(60)
+  name      String   @db.VarChar(120)
+  purpose   String   @db.VarChar(40)
+  template  String   @db.Text
+  version   Int      @default(1)
+  active    Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  @@map("prompt_templates")
+}
+
+model AiGeneration {
+  id            Int          @id @default(autoincrement())
+  contentItemId Int?
+  purpose       String       @db.VarChar(40)
+  provider      String       @db.VarChar(40)
+  model         String?      @db.VarChar(80)
+  promptKey     String?      @db.VarChar(60)
+  input         Json
+  output        String?      @db.LongText
+  outputFileIds Json?
+  status        String       @default("queued") @db.VarChar(20)
+  n8nExecutionId String?     @db.VarChar(120)
+  callbackToken String?      @unique @db.Char(64)
+  inputTokens   Int?
+  outputTokens  Int?
+  costUsd       Decimal?     @db.Decimal(10, 4)
+  error         String?      @db.Text
+  attempts      Int          @default(0)
+  createdById   Int
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  contentItem   ContentItem? @relation(fields: [contentItemId], references: [id], onDelete: SetNull)
+  createdBy     User         @relation(fields: [createdById], references: [id])
+
+  @@index([contentItemId])
+  @@map("ai_generations")
+}
+
+model SocialAccount {
+  id          Int          @id @default(autoincrement())
+  clientId    Int
+  platform    String       @db.VarChar(30)
+  name        String       @db.VarChar(160)
+  externalId  String?      @db.VarChar(120)
+  // AES-256-GCM encrypted access token (never returned by the API).
+  tokenCipher String?      @db.Text
+  tokenExpiresAt DateTime?
+  publishMode String       @default("manual") @db.VarChar(10)
+  status      String       @default("Active") @db.VarChar(20)
+  createdAt   DateTime     @default(now())
+  client      Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  publishJobs PublishJob[]
+
+  @@unique([clientId, platform, externalId])
+  @@map("social_accounts")
+}
+
+model PublishJob {
+  id              Int            @id @default(autoincrement())
+  contentItemId   Int
+  socialAccountId Int?
+  platform        String         @db.VarChar(30)
+  scheduledAt     DateTime
+  status          PublishStatus  @default(QUEUED)
+  idempotencyKey  String         @unique @db.Char(64)
+  approvalHash    String         @db.Char(64)
+  attempts        Int            @default(0)
+  lastError       String?        @db.Text
+  externalPostId  String?        @db.VarChar(190)
+  postUrl         String?        @db.VarChar(255)
+  publishedAt     DateTime?
+  confirmedById   Int?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  contentItem     ContentItem    @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+  socialAccount   SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+
+  @@index([status, scheduledAt])
+  @@map("publish_jobs")
+}
+
+model AdCampaign {
+  id            Int        @id @default(autoincrement())
+  clientId      Int
+  campaignId    Int?
+  name          String     @db.VarChar(190)
+  platform      String     @db.VarChar(30)
+  objective     String?    @db.VarChar(120)
+  fundingSource String     @default("client") @db.VarChar(10)
+  allocated     Decimal    @default(0) @db.Decimal(18, 2)
+  month         String?    @db.Char(7)
+  startDate     DateTime?  @db.Date
+  endDate       DateTime?  @db.Date
+  status        String     @default("Planned") @db.VarChar(20)
+  externalId    String?    @db.VarChar(120)
+  createdAt     DateTime   @default(now())
+  client        Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  campaign      Campaign?  @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  metrics       AdMetric[]
+
+  @@map("ad_campaigns")
+}
+
+model AdMetric {
+  id            Int          @id @default(autoincrement())
+  adCampaignId  Int?
+  contentItemId Int?
+  date          DateTime     @db.Date
+  source        MetricSource @default(MANUAL)
+  spend         Decimal      @default(0) @db.Decimal(18, 2)
+  reach         Int?
+  impressions   Int?
+  engagement    Int?
+  clicks        Int?
+  leads         Int?
+  whatsapp      Int?
+  conversions   Int?
+  revenue       Decimal?     @db.Decimal(18, 2)
+  enteredById   Int?
+  createdAt     DateTime     @default(now())
+  adCampaign    AdCampaign?  @relation(fields: [adCampaignId], references: [id], onDelete: Cascade)
+  contentItem   ContentItem? @relation(fields: [contentItemId], references: [id], onDelete: Cascade)
+
+  @@index([adCampaignId, date])
+  @@index([contentItemId, date])
+  @@map("ad_metrics")
+}
+
+model ClientReport {
+  id          Int      @id @default(autoincrement())
+  clientId    Int
+  month       String   @db.Char(7)
+  status      String   @default("Draft") @db.VarChar(20)
+  snapshot    Json
+  recommendations String? @db.Text
+  nextStrategy String?  @db.Text
+  fileId      Int?
+  createdById Int?
+  createdAt   DateTime @default(now())
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, month])
+  @@map("client_reports")
+}
+
+// -----------------------------------------------------------------------------
+// Finance & accounting (double entry)
+// -----------------------------------------------------------------------------
+
+model Account {
+  id        Int           @id @default(autoincrement())
+  code      String        @unique @db.VarChar(20)
+  name      String        @db.VarChar(160)
+  type      AccountType
+  isBank    Boolean       @default(false)
+  active    Boolean       @default(true)
+  details   String?       @db.Text
+  lines     JournalLine[]
+  expenses  Expense[]
+
+  @@map("accounts")
+}
+
+model FinancialPeriod {
+  id         Int       @id @default(autoincrement())
+  name       String    @unique @db.VarChar(20)
+  startDate  DateTime  @db.Date
+  endDate    DateTime  @db.Date
+  status     String    @default("open") @db.VarChar(10)
+  closedAt   DateTime?
+  closedById Int?
+
+  @@map("financial_periods")
+}
+
+model Journal {
+  id           Int           @id @default(autoincrement())
+  number       String?       @unique @db.VarChar(60)
+  entryDate    DateTime      @db.Date
+  description  String        @db.Text
+  reference    String        @default("") @db.VarChar(190)
+  kind         String        @default("journal") @db.VarChar(30)
+  clientId     Int?
+  employeeId   Int?
+  supplierId   Int?
+  sourceType   String?       @db.VarChar(40)
+  sourceId     Int?
+  currency     String        @default("LKR") @db.Char(3)
+  originalAmount Decimal     @db.Decimal(18, 2)
+  fxRate       Decimal       @default(1) @db.Decimal(18, 6)
+  createdById  Int
+  reversalOfId Int?          @unique
+  requestKey   String        @unique @db.VarChar(64)
+  createdAt    DateTime      @default(now())
+  createdBy    User          @relation("JournalCreator", fields: [createdById], references: [id])
+  client       Client?       @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  employee     Employee?     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  supplier     Supplier?     @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  reversalOf   Journal?      @relation("JournalReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy   Journal?      @relation("JournalReversal")
+  lines        JournalLine[]
+
+  @@index([entryDate])
+  @@index([kind])
+  @@index([sourceType, sourceId])
+  @@map("journals")
+}
+
+model JournalLine {
+  id           Int      @id @default(autoincrement())
+  journalId    Int
+  accountId    Int
+  debit        Decimal  @default(0) @db.Decimal(18, 2)
+  credit       Decimal  @default(0) @db.Decimal(18, 2)
+  projectId    Int?
+  clientId     Int?
+  memo         String?  @db.VarChar(255)
+  reconciled   Boolean  @default(false)
+  statementRef String   @default("") @db.VarChar(190)
+  journal      Journal  @relation(fields: [journalId], references: [id], onDelete: Restrict)
+  account      Account  @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client       Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([journalId])
+  @@index([accountId])
+  @@index([projectId])
+  @@map("journal_lines")
+}
+
+model Supplier {
+  id          Int       @id @default(autoincrement())
+  name        String    @db.VarChar(190)
+  email       String?   @db.VarChar(190)
+  phone       String?   @db.VarChar(40)
+  tin         String?   @db.VarChar(40)
+  address     String?   @db.Text
+  bankDetails String?   @db.Text
+  notes       String?   @db.Text
+  archived    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  journals    Journal[]
+  expenses    Expense[]
+
+  @@map("suppliers")
+}
+
+model Invoice {
+  id             Int           @id @default(autoincrement())
+  number         String        @unique @db.VarChar(40)
+  clientId       Int
+  projectId      Int?
+  milestoneId    Int?
+  subscriptionId Int?
+  billingItemId  Int?          @unique
+  issueDate      DateTime      @db.Date
+  dueDate        DateTime      @db.Date
+  description    String        @db.Text
+  currency       String        @default("LKR") @db.Char(3)
+  fxRate         Decimal       @default(1) @db.Decimal(18, 6)
+  originalAmount Decimal       @db.Decimal(18, 2)
+  subtotal       Decimal       @db.Decimal(18, 2)
+  discount       Decimal       @default(0) @db.Decimal(18, 2)
+  taxAmount      Decimal       @default(0) @db.Decimal(18, 2)
+  total          Decimal       @db.Decimal(18, 2)
+  status         InvoiceStatus @default(ISSUED)
+  journalId      Int?          @unique
+  voidJournalId  Int?          @unique
+  paymentTerms   String?       @db.Text
+  servicePeriod  String?       @db.VarChar(190)
+  projectRef     String?       @db.VarChar(120)
+  details        Json?
+  createdAt      DateTime      @default(now())
+  client         Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  project        Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  milestone      Milestone?    @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  subscription   ClientSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  billingItem    BillingScheduleItem? @relation(fields: [billingItemId], references: [id], onDelete: SetNull)
+  items          InvoiceItem[]
+  receipts       Receipt[]
+  links          InvoiceLink[]
+  submissions    PaymentSubmission[]
+
+  @@index([clientId])
+  @@index([projectId])
+  @@index([status, dueDate])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          Int      @id @default(autoincrement())
+  invoiceId   Int
+  serviceId   Int?
+  description String   @db.VarChar(255)
+  quantity    Decimal  @default(1) @db.Decimal(12, 3)
+  unitPrice   Decimal  @db.Decimal(18, 2)
+  discount    Decimal  @default(0) @db.Decimal(18, 2)
+  taxRate     Decimal  @default(0) @db.Decimal(5, 2)
+  taxAmount   Decimal  @default(0) @db.Decimal(18, 2)
+  lineTotal   Decimal  @db.Decimal(18, 2)
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  service     Service? @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+
+  @@map("invoice_items")
+}
+
+model InvoiceLink {
+  id        Int      @id @default(autoincrement())
+  invoiceId Int
+  tokenHash String   @unique @db.Char(64)
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+  createdAt DateTime @default(now())
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("invoice_links")
+}
+
+model Receipt {
+  id            Int      @id @default(autoincrement())
+  invoiceId     Int
+  journalId     Int      @unique
+  amount        Decimal  @db.Decimal(18, 2)
+  receivedDate  DateTime @db.Date
+  method        String?  @db.VarChar(30)
+  reference     String?  @db.VarChar(190)
+  bankAccountCode String? @db.VarChar(20)
+  voidJournalId Int?     @unique
+  submissionId  Int?     @unique
+  createdAt     DateTime @default(now())
+  invoice       Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+  @@map("receipts")
+}
+
+model PaymentSubmission {
+  id          Int       @id @default(autoincrement())
+  invoiceId   Int
+  amount      Decimal   @db.Decimal(18, 2)
+  paymentDate DateTime  @db.Date
+  reference   String    @db.VarChar(190)
+  payer       String    @db.VarChar(190)
+  clientEmail String    @db.VarChar(254)
+  note        String?   @db.Text
+  status      String    @default("Pending") @db.VarChar(20)
+  reviewNote  String?   @db.Text
+  proofFileId Int?
+  requestKey  String    @unique @db.VarChar(64)
+  reviewedById Int?
+  reviewedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  invoice     Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@map("payment_submissions")
+}
+
+model BillingSchedule {
+  id        Int                   @id @default(autoincrement())
+  title     String                @db.VarChar(190)
+  clientId  Int
+  projectId Int?
+  basis     Decimal               @db.Decimal(18, 2)
+  currency  String                @default("LKR") @db.Char(3)
+  reason    String?               @db.Text
+  status    String                @default("Approved") @db.VarChar(20)
+  createdAt DateTime              @default(now())
+  client    Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project   Project?              @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  items     BillingScheduleItem[]
+
+  @@map("billing_schedules")
+}
+
+model BillingScheduleItem {
+  id         Int             @id @default(autoincrement())
+  scheduleId Int
+  label      String          @db.VarChar(190)
+  dueDate    DateTime        @db.Date
+  amount     Decimal         @db.Decimal(18, 2)
+  position   Int             @default(0)
+  schedule   BillingSchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  invoice    Invoice?
+
+  @@map("billing_schedule_items")
+}
+
+model Expense {
+  id            Int            @id @default(autoincrement())
+  kind          String         @default("expense") @db.VarChar(20)
+  expenseDate   DateTime       @db.Date
+  description   String         @db.Text
+  accountId     Int
+  supplierId    Int?
+  projectId     Int?
+  clientId      Int?
+  employeeId    Int?
+  amount        Decimal        @db.Decimal(18, 2)
+  taxAmount     Decimal        @default(0) @db.Decimal(18, 2)
+  status        ApprovalStatus @default(PENDING)
+  paymentStatus String         @default("unpaid") @db.VarChar(10)
+  isLabour      Boolean        @default(false)
+  journalId     Int?           @unique
+  paidJournalId Int?           @unique
+  submittedById Int?
+  requestKey    String         @unique @db.VarChar(64)
+  createdAt     DateTime       @default(now())
+  account       Account        @relation(fields: [accountId], references: [id])
+  supplier      Supplier?      @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  project       Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@map("expenses")
+}
+
+model Cheque {
+  id          Int       @id @default(autoincrement())
+  bankAccountCode String @db.VarChar(20)
+  number      String    @db.VarChar(30)
+  payee       String    @db.VarChar(190)
+  issueDate   DateTime  @db.Date
+  chequeDate  DateTime  @db.Date
+  purpose     String    @db.VarChar(30)
+  targetType  String?   @db.VarChar(30)
+  targetId    Int?
+  amount      Decimal   @db.Decimal(18, 2)
+  status      String    @db.VarChar(30)
+  journalId   Int?      @unique
+  data        Json?
+  requestKey  String    @unique @db.VarChar(64)
+  createdAt   DateTime  @default(now())
+
+  @@unique([bankAccountCode, number])
+  @@map("cheques")
+}
+
+model Payslip {
+  id            Int      @id @default(autoincrement())
+  employeeId    Int
+  period        String   @db.Char(7)
+  revision      Int      @default(1)
+  base          Decimal  @db.Decimal(18, 2)
+  allowances    Decimal  @default(0) @db.Decimal(18, 2)
+  commission    Decimal  @default(0) @db.Decimal(18, 2)
+  gross         Decimal  @db.Decimal(18, 2)
+  epfEarnings   Decimal  @default(0) @db.Decimal(18, 2)
+  epfEmployee   Decimal  @default(0) @db.Decimal(18, 2)
+  epfEmployer   Decimal  @default(0) @db.Decimal(18, 2)
+  etfEmployer   Decimal  @default(0) @db.Decimal(18, 2)
+  apit          Decimal  @default(0) @db.Decimal(18, 2)
+  deductions    Decimal  @default(0) @db.Decimal(18, 2)
+  net           Decimal  @db.Decimal(18, 2)
+  status        String   @default("Posted") @db.VarChar(20)
+  journalId     Int      @unique
+  paidJournalId Int?     @unique
+  voidJournalId Int?     @unique
+  createdAt     DateTime @default(now())
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([employeeId, period, revision])
+  @@map("payslips")
+}
+
+/// Legacy "team_awards": approved contractor/team fees (payable accruals).
+model TeamFee {
+  id             Int       @id @default(autoincrement())
+  employeeId     Int
+  projectId      Int?
+  title          String    @db.VarChar(190)
+  kind           String    @db.VarChar(40)
+  basisType      String    @default("Fixed") @db.VarChar(20)
+  basis          Decimal   @default(0) @db.Decimal(18, 2)
+  percentage     Decimal   @default(0) @db.Decimal(7, 4)
+  gross          Decimal   @db.Decimal(18, 2)
+  expenseAccount String    @db.VarChar(20)
+  payableAccount String    @db.VarChar(20)
+  period         String?   @db.VarChar(20)
+  feeDate        DateTime? @db.Date
+  notes          String?   @db.Text
+  status         String    @db.VarChar(20)
+  journalId      Int?      @unique
+  createdAt      DateTime  @default(now())
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  payments       TeamPayment[]
+
+  @@map("team_fees")
+}
+
+/// Legacy "team_payments": payment advices against team fees / payroll.
+model TeamPayment {
+  id            Int       @id @default(autoincrement())
+  number        String    @unique @db.VarChar(60)
+  employeeId    Int
+  feeId         Int?
+  projectId     Int?
+  kind          String    @db.VarChar(30)
+  paymentDate   DateTime  @db.Date
+  amount        Decimal   @db.Decimal(18, 2)
+  clearedAmount Decimal   @default(0) @db.Decimal(18, 2)
+  journalId     Int       @unique
+  voidJournalId Int?      @unique
+  replacesId    Int?
+  method        String?   @db.VarChar(30)
+  reference     String?   @db.VarChar(190)
+  data          Json?
+  requestKey    String    @unique @db.VarChar(64)
+  createdAt     DateTime  @default(now())
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  fee           TeamFee?  @relation(fields: [feeId], references: [id], onDelete: SetNull)
+
+  @@map("team_payments")
+}
+
+model TeamPaymentAllocation {
+  id        Int     @id @default(autoincrement())
+  advanceId Int
+  paymentId Int
+  amount    Decimal @db.Decimal(18, 2)
+
+  @@map("team_payment_allocations")
+}
+
+/// Legacy company hub "agreement" (delivery share / commission rules).
+model CommissionAgreement {
+  id                Int       @id @default(autoincrement())
+  employeeId        Int
+  projectId         Int?
+  billingScheduleId Int?
+  title             String    @db.VarChar(190)
+  purpose           String    @db.VarChar(60)
+  basis             Decimal   @db.Decimal(18, 2)
+  rateBp            Int
+  eligibleReceiptsBp Int      @default(10000)
+  rule              String?   @db.VarChar(60)
+  steps             Json?
+  coverage          String?   @db.VarChar(30)
+  settlement        String?   @db.VarChar(60)
+  effectiveDate     DateTime? @db.Date
+  notes             String?   @db.Text
+  status            String    @default("Draft") @db.VarChar(20)
+  approvedById      Int?
+  approvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  employee          Employee  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@map("commission_agreements")
+}
+
+// -----------------------------------------------------------------------------
+// Internal communication
+// -----------------------------------------------------------------------------
+
+model ChatThread {
+  id           Int           @id @default(autoincrement())
+  kind         String        @db.VarChar(12)
+  title        String        @db.VarChar(160)
+  directKey    String?       @unique @db.VarChar(80)
+  departmentId Int?
+  projectId    Int?
+  clientId     Int?
+  createdById  Int
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  department   Department?   @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  project      Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  client       Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  members      ChatMember[]
+  messages     ChatMessage[]
+
+  @@map("chat_threads")
+}
+
+model ChatMember {
+  threadId   Int
+  userId     Int
+  lastReadId Int        @default(0)
+  role       String     @default("member") @db.VarChar(10)
+  joinedAt   DateTime   @default(now())
+  thread     ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([threadId, userId])
+  @@map("chat_members")
+}
+
+model ChatMessage {
+  id         Int            @id @default(autoincrement())
+  threadId   Int
+  userId     Int
+  body       String         @db.Text
+  replyToId  Int?
+  taskId     Int?
+  mentions   Json?
+  fileIds    Json?
+  editedAt   DateTime?
+  deletedAt  DateTime?
+  requestKey String         @unique @db.VarChar(64)
+  createdAt  DateTime       @default(now())
+  thread     ChatThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id])
+  replyTo    ChatMessage?   @relation("ChatReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies    ChatMessage[]  @relation("ChatReplies")
+  reactions  ChatReaction[]
+
+  @@index([threadId, id])
+  @@map("chat_messages")
+}
+
+model ChatReaction {
+  messageId Int
+  userId    Int
+  emoji     String      @db.VarChar(20)
+  message   ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId, emoji])
+  @@map("chat_reactions")
+}

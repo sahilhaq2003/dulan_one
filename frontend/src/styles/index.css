@@ -1,0 +1,126 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Dulan Progiciel brand palette (from the legacy system's verified styles):
+   navy #111d34, ink #1c2b42, primary #5369dc, teal #28a696, line #e4e9f1, background #f5f7fb */
+:root {
+  --bg: 245 247 251;
+  --surface: 255 255 255;
+  --muted: 238 241 247;
+  --border: 228 233 241;
+  --fg: 28 43 66;
+  --subtle: 91 102 120;
+  --primary: 83 105 220;
+  --primary-fg: 255 255 255;
+  --accent: 40 166 150;
+  --navy: 17 29 52;
+  --success: 22 140 96;
+  --warning: 196 128 14;
+  --danger: 205 55 65;
+  color-scheme: light;
+}
+.dark {
+  --bg: 12 18 32;
+  --surface: 20 28 46;
+  --muted: 28 38 60;
+  --border: 41 53 78;
+  --fg: 226 232 242;
+  --subtle: 150 163 186;
+  --primary: 124 142 240;
+  --primary-fg: 12 18 32;
+  --accent: 64 196 178;
+  --navy: 8 13 26;
+  --success: 58 190 136;
+  --warning: 232 170 60;
+  --danger: 240 104 112;
+  color-scheme: dark;
+}
+html, body, #root { height: 100%; scroll-behavior: smooth; }
+body { font-feature-settings: 'cv11', 'ss01'; }
+:focus-visible { outline: 2px solid rgb(var(--primary)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+.scrollbar-thin { scrollbar-width: thin; }
+.scrollbar-none { scrollbar-width: none; -ms-overflow-style: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }
+.tabular { font-variant-numeric: tabular-nums; }
+
+/* Login ambient corner orbs (paused automatically by prefers-reduced-motion) */
+@keyframes auth-orb-float {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(28px, 18px, 0) scale(1.08); }
+}
+.animate-auth-orb { animation: auth-orb-float 16s ease-in-out infinite; will-change: transform; }
+.animate-auth-orb-delayed { animation: auth-orb-float 20s ease-in-out infinite reverse; will-change: transform; }
+
+/* Keep browser autofill visually consistent with login inputs */
+.auth-input:-webkit-autofill,
+.auth-input:-webkit-autofill:hover,
+.auth-input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #f8fafc inset;
+  -webkit-text-fill-color: #0f172a;
+  transition: background-color 5000s ease-in-out 0s;
+}
+.dark .auth-input:-webkit-autofill,
+.dark .auth-input:-webkit-autofill:hover,
+.dark .auth-input:-webkit-autofill:focus {
+  -webkit-box-shadow: 0 0 0 1000px #162036 inset;
+  -webkit-text-fill-color: #f8fafc;
+}
+
+/* Smooth enterprise navigation & dashboard motion system */
+@keyframes page-enter {
+  from { opacity: 0.78; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes nav-progress {
+  0% { transform: scaleX(0); opacity: 0.9; }
+  65% { transform: scaleX(0.85); opacity: 0.9; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes slide-in-left {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes slide-in-right {
+  from { transform: translate3d(100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes modal-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes dropdown-in {
+  from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes card-rise {
+  from { opacity: 0.65; transform: translate3d(0, 6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.animate-page-enter { animation: page-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-nav-progress { transform-origin: left center; animation: nav-progress 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-fade-in { animation: fade-in 180ms ease-out both; }
+.animate-slide-in-left { animation: slide-in-left 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-slide-in-right { animation: slide-in-right 260ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-modal-in { animation: modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-dropdown-in { animation: dropdown-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+/* Cascading stagger for dashboard KPI & widget grids */
+.stagger-children > * {
+  animation: card-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.stagger-children > *:nth-child(1) { animation-delay: 20ms; }
+.stagger-children > *:nth-child(2) { animation-delay: 50ms; }
+.stagger-children > *:nth-child(3) { animation-delay: 80ms; }
+.stagger-children > *:nth-child(4) { animation-delay: 110ms; }
+.stagger-children > *:nth-child(5) { animation-delay: 140ms; }
+.stagger-children > *:nth-child(6) { animation-delay: 170ms; }
+.stagger-children > *:nth-child(7) { animation-delay: 200ms; }
+.stagger-children > *:nth-child(8) { animation-delay: 230ms; }
+.stagger-children > *:nth-child(n+9) { animation-delay: 260ms; }

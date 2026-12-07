@@ -1,0 +1,228 @@
+import { useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Plus, Trash2, FileDown, Link2 } from 'lucide-react';
+import { get, post, download, newRequestKey, Paged } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
+import { RefSelect } from '@/modules/resources/ResourceForm';
+import { ResourceListPage } from '@/modules/resources/ResourcePages';
+import { AccountSelect, LineItemsEditor, LineItem, CUSTOM_CREATE } from '@/modules/resources/customCreate';
+import { FilesPanel } from '@/modules/shared/FilesPanel';
+import { addDays, fmtDate, money, today, titleCase } from '@/lib/utils';
+
+export function FinanceHome() {
+  const { can } = useAuth();
+  const [from] = useState(addDays(today(), -365));
+  const s = useQuery({ queryKey: ['fin-summary'], queryFn: () => get<{ data: any }>('/finance/summary', { from, to: today() }) });
+  const [journal, setJournal] = useState(false);
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [through, setThrough] = useState(addDays(`${today().slice(0, 7)}-01`, -1));
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Accounting" description="Double-entry ledger in LKR. Every posting balances; closed periods are locked." actions={<>{can('finance.journals.post') && <Button onClick={() => setJournal(true)}><Plus className="h-4 w-4" />Journal entry</Button>}{can('finance.periods.close') && <Button variant="outline" onClick={() => setCloseOpen(true)}>Close period</Button>}</>} />
+      {s.data && <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Outstanding receivables" value={money(s.data.data.outstanding)} hint={`${s.data.data.overdueCount} overdue`} /><Kpi label="Income (12 months)" value={money(s.data.data.months.reduce((a: number, m: any) => a + Number(m.income), 0))} /><Kpi label="Profit (12 months)" value={money(s.data.data.months.reduce((a: number, m: any) => a + Number(m.profit), 0))} /></div>}
+      <TabsBar value="journals" onChange={() => undefined} tabs={[{ value: 'journals', label: 'Journals' }]}>
+        <TabPanel value="journals"><ResourceListPage resourceKey="journals" embedded /></TabPanel>
+      </TabsBar>
+      <div className="grid gap-4 lg:grid-cols-2"><Card title="Chart of accounts"><ResourceListPage resourceKey="accounts" embedded /></Card><Card title="Suppliers"><ResourceListPage resourceKey="suppliers" embedded /></Card></div>
+      <JournalDialog open={journal} onOpenChange={setJournal} />
+      <Modal open={closeOpen} onOpenChange={setCloseOpen} title="Close accounting period" description="No postings will be allowed on or before this date. This cannot be reopened from the application." footer={<Button variant="danger" onClick={async () => { try { await post('/finance/periods/close', { through }); toast.success(`Books closed through ${through}`); setCloseOpen(false); } catch (e) { toast.error((e as Error).message); } }}>Close books</Button>}>
+        <Field label="Close books through"><Input type="date" value={through} onChange={(e) => setThrough(e.target.value)} /></Field>
+      </Modal>
+    </div>
+  );
+}
+
+function JournalDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const qc = useQueryClient();
+  const [f, setF] = useState({ date: today(), description: '', reference: '' });
+  const [lines, setLines] = useState([{ account: '', debit: '', credit: '' }, { account: '', debit: '', credit: '' }]);
+  const [key, setKey] = useState(newRequestKey);
+  const d = lines.reduce((a, l) => a + Math.round(Number(l.debit || 0) * 100), 0), c = lines.reduce((a, l) => a + Math.round(Number(l.credit || 0) * 100), 0);
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} wide title="Journal entry" footer={<Button disabled={d !== c || d === 0} onClick={async () => {
+      try { await post('/finance/journals', { ...f, lines: lines.filter((l) => l.account).map((l) => ({ account: l.account, debit: l.debit || '0', credit: l.credit || '0' })), requestKey: key }); toast.success('Journal posted'); setKey(newRequestKey()); onOpenChange(false); qc.invalidateQueries({ queryKey: ['r', 'journals'] }); } catch (e) { toast.error((e as Error).message); }
+    }}>Post journal</Button>}>
+      <div className="grid gap-3 sm:grid-cols-3"><Field label="Date"><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field><Field label="Reference"><Input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field><div className="sm:col-span-3"><Field label="Description" required><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div></div>
+      <div className="mt-3 space-y-2">{lines.map((l, i) => <div key={i} className="grid grid-cols-12 gap-2"><div className="col-span-6"><AccountSelect value={l.account} onChange={(v) => setLines(lines.map((x, k) => (k === i ? { ...x, account: v } : x)))} /></div><Input className="col-span-2" placeholder="Debit" aria-label="Debit" inputMode="decimal" value={l.debit} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, debit: e.target.value, credit: e.target.value ? '' : x.credit } : x)))} /><Input className="col-span-2" placeholder="Credit" aria-label="Credit" inputMode="decimal" value={l.credit} onChange={(e) => setLines(lines.map((x, k) => (k === i ? { ...x, credit: e.target.value, debit: e.target.value ? '' : x.debit } : x)))} /><Button variant="ghost" size="icon" aria-label="Remove line" disabled={lines.length <= 2} onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 className="h-4 w-4" /></Button></div>)}</div>
+      <div className="mt-2 flex items-center justify-between text-sm"><Button variant="outline" size="sm" onClick={() => setLines([...lines, { account: '', debit: '', credit: '' }])}>Add line</Button><span className={d === c ? 'text-success' : 'text-danger'}>Debits {money(d / 100)} · Credits {money(c / 100)} {d === c ? '✓ balanced' : '— must balance'}</span></div>
+    </Modal>
+  );
+}
+
+export function JournalDetail() {
+  const { id } = useParams();
+  const { can } = useAuth();
+  const q = useQuery({ queryKey: ['journal', id], queryFn: () => get<{ data: any }>(`/finance/journals/${id}`) });
+  const [rev, setRev] = useState(false);
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return <Skeleton className="h-64" />;
+  const j = q.data.data;
+  return (
+    <div className="max-w-4xl space-y-4">
+      <PageHeader title={`Journal ${j.number ?? j.id}`} description={`${fmtDate(j.entryDate)} · ${titleCase(j.kind)} · by ${j.createdBy.name}`} breadcrumbs={<Link to="/finance" className="text-xs text-subtle hover:underline">Accounting</Link>} actions={can('finance.journals.post') && !j.reversedBy && !j.reversalOfId && j.kind === 'journal' && <Button variant="outline" onClick={() => setRev(true)}>Reverse</Button>} />
+      <Card><p className="text-sm">{j.description}</p>{j.reversedBy && <p className="mt-1 text-sm text-warning">Reversed by {j.reversedBy.number}</p>}{j.reversalOf && <p className="mt-1 text-sm">Reversal of <Link className="text-primary" to={`/finance/journals/${j.reversalOf.id}`}>{j.reversalOf.number}</Link></p>}</Card>
+      <DataTable rows={j.lines} columns={[{ key: 'account', header: 'Account', cell: (l) => `${l.account.code} · ${l.account.name}` }, { key: 'debit', header: 'Debit', align: 'right', cell: (l) => (Number(l.debit) ? money(l.debit) : '') }, { key: 'credit', header: 'Credit', align: 'right', cell: (l) => (Number(l.credit) ? money(l.credit) : '') }, { key: 'memo', header: 'Memo', cell: (l) => l.memo ?? '' }]} />
+      <Card title="Supporting documents"><FilesPanel entityType="journal" entityId={j.id} /></Card>
+      <Confirm open={rev} onOpenChange={setRev} requireReason title="Reverse this journal?" body="A new reversing journal is posted (in the current open period if the original period is closed). The original stays unchanged." confirmLabel="Post reversal" onConfirm={async (reason) => { await post(`/finance/journals/${j.id}/reverse`, { reason }); toast.success('Reversal posted'); q.refetch(); }} />
+    </div>
+  );
+}
+
+export function InvoicesPage() {
+  const nav = useNavigate();
+  const { can } = useAuth();
+  return <div><PageHeader title="Invoices" actions={can('finance.invoices.manage') && <Button onClick={() => nav('/finance/invoices/new')}><Plus className="h-4 w-4" />New invoice</Button>} /><ResourceListPage resourceKey="invoices" embedded /></div>;
+}
+
+export function NewInvoicePage() {
+  const nav = useNavigate();
+  const [sp] = useSearchParams();
+  const [f, setF] = useState({ clientId: sp.get('clientId') ? Number(sp.get('clientId')) : null as number | null, projectId: null as number | null, billingItemId: sp.get('billingItemId') ? Number(sp.get('billingItemId')) : null, issueDate: today(), dueDate: addDays(today(), 7), description: '', paymentTerms: '', servicePeriod: '', projectRef: '', currency: 'LKR', fxRate: '1', discount: '0', revenueAccount: '' });
+  const [items, setItems] = useState<LineItem[]>([{ description: '', quantity: '1', unitPrice: '', discount: '0' }]);
+  const [key] = useState(newRequestKey);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="max-w-4xl space-y-4">
+      <PageHeader title="New invoice" breadcrumbs={<Link to="/finance/invoices" className="text-xs text-subtle hover:underline">Invoices</Link>} />
+      <Card>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Client" required><RefSelect resource="clients" value={f.clientId} onChange={(v) => setF({ ...f, clientId: v })} /></Field>
+          <Field label="Project"><RefSelect resource="projects" value={f.projectId} onChange={(v) => setF({ ...f, projectId: v })} /></Field>
+          <Field label="Revenue account"><AccountSelect type="INCOME" value={f.revenueAccount} onChange={(v) => setF({ ...f, revenueAccount: v })} /></Field>
+          <Field label="Issue date"><Input type="date" value={f.issueDate} onChange={(e) => setF({ ...f, issueDate: e.target.value })} /></Field>
+          <Field label="Due date"><Input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} /></Field>
+          <Field label="Currency / rate" help="LKR per unit of foreign currency"><div className="flex gap-1"><Input value={f.currency} maxLength={3} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase(), fxRate: e.target.value.toUpperCase() === 'LKR' ? '1' : f.fxRate })} className="w-20" /><Input value={f.fxRate} disabled={f.currency === 'LKR'} onChange={(e) => setF({ ...f, fxRate: e.target.value })} /></div></Field>
+          <div className="sm:col-span-3"><Field label="Description" required><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
+          <Field label="Service period"><Input value={f.servicePeriod} onChange={(e) => setF({ ...f, servicePeriod: e.target.value })} /></Field>
+          <Field label="Agreement / project ref"><Input value={f.projectRef} onChange={(e) => setF({ ...f, projectRef: e.target.value })} /></Field>
+          <Field label="Overall discount"><Input inputMode="decimal" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} /></Field>
+        </div>
+        <div className="mt-4"><LineItemsEditor items={items} onChange={setItems} /></div>
+        <div className="mt-3"><Field label="Payment terms"><Textarea value={f.paymentTerms} onChange={(e) => setF({ ...f, paymentTerms: e.target.value })} /></Field></div>
+        <div className="mt-4 flex justify-end"><Button loading={busy} onClick={async () => {
+          setBusy(true);
+          try { const r = await post<{ data: { id: number } }>('/finance/invoices', { ...f, revenueAccount: f.revenueAccount || undefined, projectId: f.projectId ?? undefined, billingItemId: f.billingItemId ?? undefined, items: items.map((i) => ({ ...i, taxRate: i.taxRate || undefined })), requestKey: key }); toast.success('Invoice issued and posted'); nav(`/finance/invoices/${r.data.id}`); }
+          catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+        }}>Issue invoice</Button></div>
+      </Card>
+    </div>
+  );
+}
+
+export function InvoiceDetail() {
+  const { id } = useParams();
+  const { can } = useAuth();
+  const q = useQuery({ queryKey: ['invoice', id], queryFn: () => get<{ data: any }>(`/finance/invoices/${id}`) });
+  const [pay, setPay] = useState(false);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const [r, setR] = useState({ amount: '', date: today(), bankAccount: '', reference: '', method: 'Bank transfer' });
+  const [key, setKey] = useState(newRequestKey);
+  const [link, setLink] = useState('');
+  const [review, setReview] = useState<any>(null);
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return <Skeleton className="h-96" />;
+  const inv = q.data.data;
+  return (
+    <div className="max-w-5xl space-y-4">
+      <PageHeader title={`Invoice ${inv.number}`} description={<>{inv.client.name} · issued {fmtDate(inv.issueDate)} · due {fmtDate(inv.dueDate)} · <Badge tone={statusTone(inv.status)}>{inv.status}</Badge></>} breadcrumbs={<Link to="/finance/invoices" className="text-xs text-subtle hover:underline">Invoices</Link>}
+        actions={<>
+          <Button variant="outline" onClick={() => download(`/finance/invoices/${inv.id}/pdf`, undefined, true)}><FileDown className="h-4 w-4" />PDF</Button>
+          {can('finance.invoices.manage') && inv.status !== 'VOID' && <Button variant="outline" onClick={async () => { const x = await post<{ data: { url: string } }>(`/finance/invoices/${inv.id}/link`); setLink(x.data.url); }}><Link2 className="h-4 w-4" />Payment link</Button>}
+          {can('finance.receipts.manage') && ['ISSUED', 'PARTIAL'].includes(inv.status) && <Button onClick={() => { setR({ ...r, amount: inv.balance }); setPay(true); }}>Record payment</Button>}
+          {can('finance.invoices.manage') && inv.status !== 'VOID' && <Button variant="outline" className="text-danger" onClick={() => setVoidOpen(true)}>Void</Button>}
+        </>} />
+      {link && <Card><p className="text-sm">Share this link with the client (valid 30 days): <code className="break-all">{link}</code></p></Card>}
+      <div className="grid gap-3 sm:grid-cols-4"><Kpi label="Total" value={money(inv.total)} /><Kpi label="Paid" value={money(inv.paid)} tone="success" /><Kpi label="Balance" value={money(inv.balance)} tone={Number(inv.balance) > 0 ? 'warning' : undefined} /><Kpi label="VAT" value={money(inv.taxAmount)} /></div>
+      <DataTable rows={inv.items} columns={[{ key: 'description', header: 'Description' }, { key: 'quantity', header: 'Qty', align: 'right', cell: (i) => Number(i.quantity) }, { key: 'unitPrice', header: 'Unit price', align: 'right', cell: (i) => money(i.unitPrice) }, { key: 'discount', header: 'Discount', align: 'right', cell: (i) => money(i.discount) }, { key: 'lineTotal', header: 'Total', align: 'right', cell: (i) => money(i.lineTotal) }]} />
+      <Card title="Receipts"><DataTable rows={inv.receipts} columns={[{ key: 'receivedDate', header: 'Date', cell: (x) => fmtDate(x.receivedDate) }, { key: 'amount', header: 'Amount', align: 'right', cell: (x) => money(x.amount) }, { key: 'reference', header: 'Reference', cell: (x) => x.reference ?? '' }, { key: 'void', header: '', cell: (x) => x.voidJournalId ? <Badge tone="danger">Voided</Badge> : can('finance.receipts.manage') && <VoidReceipt id={x.id} onDone={() => q.refetch()} /> }]} empty={<EmptyState title="No payments recorded" />} /></Card>
+      {inv.submissions.length > 0 && <Card title="Client payment confirmations"><DataTable rows={inv.submissions} columns={[{ key: 'createdAt', header: 'Received', cell: (s) => fmtDate(s.createdAt) }, { key: 'payer', header: 'Payer' }, { key: 'amount', header: 'Amount', align: 'right', cell: (s) => money(s.amount) }, { key: 'reference', header: 'Reference' }, { key: 'status', header: 'Status', cell: (s) => <Badge tone={statusTone(s.status)}>{s.status}</Badge> }, { key: 'a', header: '', cell: (s) => s.status === 'Pending' && can('finance.receipts.manage') && <Button size="sm" onClick={() => setReview({ ...s, bankAccount: '', key: newRequestKey(), note: '' })}>Review</Button> }]} /></Card>}
+      <Card title="Attachments"><FilesPanel entityType="invoice" entityId={inv.id} /></Card>
+      <Modal open={pay} onOpenChange={setPay} title="Record payment" footer={<Button onClick={async () => { try { await post(`/finance/invoices/${inv.id}/receipts`, { ...r, requestKey: key }); toast.success('Payment recorded'); setKey(newRequestKey()); setPay(false); q.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save</Button>}>
+        <div className="grid gap-3 sm:grid-cols-2"><Field label="Amount" help={`Balance ${money(inv.balance)}`}><Input inputMode="decimal" value={r.amount} onChange={(e) => setR({ ...r, amount: e.target.value })} /></Field><Field label="Date"><Input type="date" value={r.date} onChange={(e) => setR({ ...r, date: e.target.value })} /></Field><Field label="Received into"><AccountSelect bank value={r.bankAccount} onChange={(v) => setR({ ...r, bankAccount: v })} /></Field><Field label="Method"><Select value={r.method} onChange={(e) => setR({ ...r, method: e.target.value })}>{['Bank transfer', 'Cash', 'Cheque', 'Card', 'Online', 'Other'].map((m) => <option key={m}>{m}</option>)}</Select></Field><div className="sm:col-span-2"><Field label="Bank reference" help="Used to prevent recording the same payment twice."><Input value={r.reference} onChange={(e) => setR({ ...r, reference: e.target.value })} /></Field></div></div>
+      </Modal>
+      <Modal open={!!review} onOpenChange={(o) => !o && setReview(null)} title="Review client payment" footer={<><Button variant="outline" onClick={async () => { await post(`/finance/payment-submissions/${review.id}/review`, { decision: 'reject', note: review.note }); setReview(null); q.refetch(); }}>Reject</Button><Button disabled={!review?.bankAccount} onClick={async () => { try { await post(`/finance/payment-submissions/${review.id}/review`, { decision: 'accept', bankAccount: review.bankAccount, requestKey: review.key, note: review.note }); toast.success('Receipt recorded'); setReview(null); q.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Accept & record receipt</Button></>}>
+        {review && <div className="space-y-3 text-sm"><p>{review.payer} paid {money(review.amount)} on {fmtDate(review.paymentDate)} (ref {review.reference}). Check the slip in Attachments and your bank statement.</p><Field label="Received into"><AccountSelect bank value={review.bankAccount} onChange={(v) => setReview({ ...review, bankAccount: v })} /></Field><Field label="Note"><Input value={review.note} onChange={(e) => setReview({ ...review, note: e.target.value })} /></Field></div>}
+      </Modal>
+      <Confirm open={voidOpen} onOpenChange={setVoidOpen} danger requireReason title="Void this invoice?" body="A reversing journal is posted. Receipts must be voided first." confirmLabel="Void invoice" onConfirm={async (reason) => { await post(`/finance/invoices/${inv.id}/void`, { reason }); toast.success('Invoice voided'); q.refetch(); }} />
+    </div>
+  );
+}
+function VoidReceipt({ id, onDone }: { id: number; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  return <><Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Void</Button><Confirm open={open} onOpenChange={setOpen} danger requireReason title="Void receipt?" body="A reversing journal is posted and the invoice balance is restored." onConfirm={async (reason) => { await post(`/finance/receipts/${id}/void`, { reason }); onDone(); }} /></>;
+}
+
+export function PaymentsPage() {
+  return <div><PageHeader title="Payments" description="Payment advices for team fees and contractor payments. Client receipts are recorded on each invoice." /><ResourceListPage resourceKey="team-payments" embedded /><div className="mt-6"><h2 className="mb-2 font-semibold">Billing schedules</h2><ResourceListPage resourceKey="billing-schedules" embedded /></div></div>;
+}
+
+export function ExpensesPage() {
+  const [sp] = useSearchParams();
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(sp.get('new') === '1');
+  const [pay, setPay] = useState<any>(null);
+  const Create = CUSTOM_CREATE.expenses;
+  const approved = useQuery({ queryKey: ['expenses-unpaid'], queryFn: () => get<Paged<any>>('/r/expenses', { status: 'APPROVED', pageSize: 100 }), enabled: can('finance.journals.post') });
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Expenses & claims" actions={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" />Submit expense</Button>} />
+      <ResourceListPage resourceKey="expenses" embedded />
+      {can('finance.journals.post') && <Card title="Approved and unpaid">{!approved.data?.data.filter((e) => e.paymentStatus === 'unpaid').length ? <EmptyState title="Nothing to pay" /> : <ul className="text-sm">{approved.data.data.filter((e) => e.paymentStatus === 'unpaid').map((e) => <li key={e.id} className="flex justify-between border-b border-border py-1.5 last:border-0"><span>{fmtDate(e.expenseDate)} · {e.description}</span><span className="flex items-center gap-2">{money(e.amount)}<Button size="sm" onClick={() => setPay({ id: e.id, date: today(), bankAccount: '', reference: '', key: newRequestKey() })}>Pay</Button></span></li>)}</ul>}</Card>}
+      <Modal open={open} onOpenChange={setOpen} title="Submit expense or claim" wide><Create onDone={() => { setOpen(false); qc.invalidateQueries({ queryKey: ['r', 'expenses'] }); }} /></Modal>
+      <Modal open={!!pay} onOpenChange={(o) => !o && setPay(null)} title="Pay expense" footer={<Button onClick={async () => { try { await post(`/finance/expenses/${pay.id}/pay`, { date: pay.date, bankAccount: pay.bankAccount, reference: pay.reference, requestKey: pay.key }); toast.success('Paid'); setPay(null); approved.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Record payment</Button>}>
+        {pay && <div className="grid gap-3 sm:grid-cols-2"><Field label="Date"><Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></Field><Field label="Paid from"><AccountSelect bank value={pay.bankAccount} onChange={(v) => setPay({ ...pay, bankAccount: v })} /></Field><div className="sm:col-span-2"><Field label="Reference"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field></div></div>}
+      </Modal>
+    </div>
+  );
+}
+
+export function PayrollPage() {
+  const { can } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [pay, setPay] = useState<any>(null);
+  const mine = useQuery({ queryKey: ['my-payslips'], queryFn: () => get<{ data: any[] }>('/finance/payroll/mine') });
+  const list = useQuery({ queryKey: ['payslips'], queryFn: () => get<Paged<any>>('/r/payslips', { pageSize: 100 }), enabled: can('finance.payroll.view') });
+  const [f, setF] = useState({ employeeId: null as number | null, period: today().slice(0, 7), date: today(), base: '', allowances: '0', commission: '0', epfEarnings: '', apit: '0', deductions: '0' });
+  const [key, setKey] = useState(newRequestKey);
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Payroll" description="EPF/ETF percentages come from settings; APIT is entered from the current tax tables. Contractors are paid through team payments." actions={can('finance.payroll.manage') && <Button onClick={() => setOpen(true)}>Run payroll</Button>} />
+      {can('finance.payroll.view') ? <DataTable rows={list.data?.data ?? []} loading={list.isLoading} columns={[{ key: 'period', header: 'Period' }, { key: 'employeeId', header: 'Employee', cell: (p) => `#${p.employeeId}` }, { key: 'gross', header: 'Gross', align: 'right', cell: (p) => money(p.gross) }, { key: 'net', header: 'Net', align: 'right', cell: (p) => money(p.net) }, { key: 'status', header: 'Status', cell: (p) => <Badge tone={statusTone(p.status)}>{p.status}</Badge> }, { key: 'a', header: '', cell: (p) => p.status === 'Posted' && can('finance.payroll.manage') && <Button size="sm" onClick={() => setPay({ id: p.id, date: today(), bankAccount: '', reference: '', key: newRequestKey() })}>Pay</Button> }]} empty={<EmptyState title="No payroll yet" />} />
+        : <Card title="My payslips">{!mine.data?.data.length ? <EmptyState title="No payslips" /> : mine.data.data.map((p) => <p key={p.id} className="text-sm">{p.period}: net {money(p.net)} ({p.status})</p>)}</Card>}
+      <Modal open={open} onOpenChange={setOpen} title="Run payroll" wide footer={<Button onClick={async () => { try { await post('/finance/payroll', { ...f, epfEarnings: f.epfEarnings || '0', requestKey: key }); toast.success('Payroll posted'); setKey(newRequestKey()); setOpen(false); list.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Post payroll</Button>}>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="Employee" required><RefSelect resource="employees" value={f.employeeId} onChange={(v) => setF({ ...f, employeeId: v })} /></Field>
+          <Field label="Period (YYYY-MM)"><Input value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
+          <Field label="Posting date"><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+          {(['base', 'allowances', 'commission', 'epfEarnings', 'apit', 'deductions'] as const).map((k) => <Field key={k} label={titleCase(k === 'epfEarnings' ? 'EPF-liable earnings' : k === 'apit' ? 'APIT' : k)}><Input inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+        </div>
+      </Modal>
+      <Modal open={!!pay} onOpenChange={(o) => !o && setPay(null)} title="Pay salary" footer={<Button onClick={async () => { try { await post(`/finance/payroll/${pay.id}/pay`, { date: pay.date, bankAccount: pay.bankAccount, reference: pay.reference, requestKey: pay.key }); toast.success('Salary payment recorded'); setPay(null); list.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Record</Button>}>
+        {pay && <div className="grid gap-3 sm:grid-cols-2"><Field label="Date"><Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></Field><Field label="Bank"><AccountSelect bank value={pay.bankAccount} onChange={(v) => setPay({ ...pay, bankAccount: v })} /></Field><div className="sm:col-span-2"><Field label="Reference"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field></div></div>}
+      </Modal>
+    </div>
+  );
+}
+
+export function FinancialReports() {
+  const [report, setReport] = useState('profit-loss');
+  const [f, setF] = useState({ from: `${today().slice(0, 4)}-01-01`, to: today() });
+  const q = useQuery({ queryKey: ['fin-report', report, f], queryFn: () => get<{ data: any[]; totals?: any }>(`/finance/reports/${report}`, f) });
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Financial reports" actions={<><Select value={report} onChange={(e) => setReport(e.target.value)} className="w-auto" aria-label="Report"><option value="profit-loss">Profit & loss</option><option value="balance-sheet">Balance sheet</option><option value="trial-balance">Trial balance</option><option value="ar-aging">Receivables ageing</option><option value="cash">Cash & bank</option></Select>{report === 'profit-loss' && <Input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className="w-auto" aria-label="From" />}<Input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className="w-auto" aria-label="To" /></>} />
+      {q.isError ? <ErrorState error={q.error} /> : report === 'ar-aging' ? (
+        <DataTable loading={q.isLoading} rows={q.data?.data ?? []} columns={[{ key: 'number', header: 'Invoice' }, { key: 'client', header: 'Client' }, { key: 'dueDate', header: 'Due', cell: (r) => fmtDate(r.dueDate) }, { key: 'bucket', header: 'Bucket', cell: (r) => <Badge tone={r.bucket === 'current' ? 'neutral' : 'danger'}>{r.bucket}</Badge> }, { key: 'balance', header: 'Balance', align: 'right', cell: (r) => money(r.balance) }]} />
+      ) : (
+        <>
+          <DataTable loading={q.isLoading} rows={q.data?.data ?? []} columns={[{ key: 'code', header: 'Code' }, { key: 'name', header: 'Account' }, { key: 'type', header: 'Type', cell: (r) => titleCase(r.type) }, { key: 'debit', header: 'Debit', align: 'right', cell: (r) => (Number(r.debit) ? money(r.debit) : '') }, { key: 'credit', header: 'Credit', align: 'right', cell: (r) => (Number(r.credit) ? money(r.credit) : '') }]} />
+          {q.data?.totals && <Card><dl className="grid gap-2 sm:grid-cols-3">{Object.entries(q.data.totals).map(([k, v]) => <div key={k}><dt className="text-xs text-subtle">{titleCase(k.replace(/([A-Z])/g, ' $1'))}</dt><dd className="font-semibold tabular">{money(v)}</dd></div>)}</dl></Card>}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.env
+*.env.local
+backend/storage/
+storage-test/
+backups/
+*.sqlite
+migration-rehearsal.sqlite
+DATABASE_VALIDATION_REPORT.generated.md
+DATABASE_VALIDATION_REPORT.production.md
+private/
+
+# Real company data - never commit
+database/dulanpro_dp1*.sql
+*.local.md
+*.sql.gz
+docs/database/DATABASE_VALIDATION_REPORT.md

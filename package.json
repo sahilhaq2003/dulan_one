@@ -1,0 +1,39 @@
+{
+  "name": "dulan-one-v2",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Dulan One 2.0 — enterprise company management system for Dulan Progiciel (Pvt) Ltd",
+  "workspaces": [
+    "packages/domain",
+    "backend",
+    "frontend",
+    "database/legacy-migration"
+  ],
+  "engines": {
+    "node": ">=20.11 <23",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run prisma:generate -w @dulan/backend && npm run build -w @dulan/backend && npm run build -w @dulan/frontend",
+    "start": "npm run start -w @dulan/backend",
+    "test": "npm run test -w @dulan/domain && npm run test -w @dulan/legacy-migration && npm run test:unit -w @dulan/backend && npm run test -w @dulan/backend && npm run test -w @dulan/frontend",
+    "test:offline": "npm run test -w @dulan/domain && npm run test -w @dulan/legacy-migration && npm run test:unit -w @dulan/backend",
+    "typecheck": "npm run typecheck -w @dulan/domain && npm run typecheck -w @dulan/backend && npm run typecheck -w @dulan/frontend",
+    "lint": "npm run lint -w @dulan/backend && npm run lint -w @dulan/frontend",
+    "db:sql": "tsx scripts/prisma-to-sql.ts mysql > database/schema.sql",
+    "db:migrate": "npm run db:migrate -w @dulan/backend",
+    "db:seed": "npm run db:seed -w @dulan/backend",
+    "db:sample": "npm run db:seed:sample -w @dulan/backend",
+    "db:backup": "node scripts/db-backup.mjs",
+    "migrate:legacy": "npm run migrate -w @dulan/legacy-migration --",
+    "migrate:legacy:rehearse": "npm run rehearse -w @dulan/legacy-migration --",
+    "migrate:legacy:files": "tsx scripts/copy-legacy-files.ts",
+    "audit:deps": "npm audit --omit=dev"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "5.7.2"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@dulan/legacy-migration",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "tsx src/cli.ts",
+    "rehearse": "tsx src/cli.ts --target sqlite --twice",
+    "test": "tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@dulan/domain": "*",
+    "mysql2": "3.12.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15",
+    "typescript": "5.7.2"
+  }
+}

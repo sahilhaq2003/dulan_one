@@ -1,0 +1,57 @@
+# Dulan One 2.0 — local / single-server deployment.
+#   cp backend/.env.example backend/.env   (fill secrets; DATABASE_URL is overridden below)
+#   docker compose up -d --build
+#   docker compose exec api npx prisma migrate deploy && docker compose exec api node dist/seed/seed.js
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: dulan_one_v2
+      MYSQL_USER: dulan
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD in .env next to this file}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+      TZ: UTC
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=+00:00"]
+    volumes: [db-data:/var/lib/mysql]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      retries: 10
+
+  api:
+    build: { context: ., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: backend/.env
+    environment:
+      DATABASE_URL: mysql://dulan:${MYSQL_PASSWORD}@db:3306/dulan_one_v2
+      NODE_ENV: production
+      STORAGE_DIR: /data/storage
+      TRUST_PROXY: "true"
+    volumes: [storage:/data/storage]
+    depends_on: { db: { condition: service_healthy } }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+
+  web:
+    build: { context: ., dockerfile: frontend/Dockerfile }
+    restart: unless-stopped
+    ports: ["8080:80"]
+    depends_on: [api]
+
+  # Optional: self-hosted n8n for the AI content workflow (import automation/n8n-workflows/*.json)
+  n8n:
+    image: n8nio/n8n:1.72.1
+    profiles: ["automation"]
+    restart: unless-stopped
+    ports: ["5678:5678"]
+    environment:
+      N8N_SECURE_COOKIE: "false"
+      DULAN_WEBHOOK_SECRET: ${N8N_WEBHOOK_SECRET:-}
+    volumes: [n8n-data:/home/node/.n8n]
+
+volumes:
+  db-data: {}
+  storage: {}
+  n8n-data: {}

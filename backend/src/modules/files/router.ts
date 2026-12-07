@@ -1,0 +1,144 @@
+/**
+ * Private file storage. Files are never served from a public directory: every
+ * download re-checks that the user can see the record the file belongs to.
+ * Uploads are size-limited, magic-byte sniffed, renamed to random keys and
+ * hashed. Local disk by default; S3-compatible storage optional.
+ */
+import { Router } from 'express';
+import multer from 'multer';
+import path from 'node:path';
+import { promises as fs } from 'node:fs';
+import { z } from 'zod';
+import { env } from '../../config/env.js';
+import { prisma, route, intParam, notFound, forbidden, badRequest } from '../../lib/core.js';
+import { sha256, randomToken, sniffUpload, safeFilename } from '../../lib/security.js';
+import { audit } from '../../lib/services.js';
+import { AuthUser, currentUser, can } from '../../middleware/auth.js';
+import { resourceDef, scopeWhere } from '../resources/router.js';
+
+// ------------------------------------------------------------------ storage driver
+export interface Storage { put(key: string, data: Buffer, mime: string): Promise<void>; get(key: string): Promise<Buffer>; }
+const local: Storage = {
+  async put(key, data) {
+    const p = path.resolve(env.STORAGE_DIR, key);
+    if (!p.startsWith(path.resolve(env.STORAGE_DIR))) throw badRequest('Invalid storage key.');
+    await fs.mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
+    await fs.writeFile(p, data, { mode: 0o600 });
+  },
+  async get(key) {
+    const p = path.resolve(env.STORAGE_DIR, key);
+    if (!p.startsWith(path.resolve(env.STORAGE_DIR))) throw notFound();
+    return fs.readFile(p);
+  },
+};
+let s3: Storage | null = null;
+async function s3Storage(): Promise<Storage> {
+  if (s3) return s3;
+  // Optional dependency: npm install @aws-sdk/client-s3 when STORAGE_DRIVER=s3.
+  const mod = '@aws-sdk/client-s3';
+  const { S3Client, PutObjectCommand, GetObjectCommand } = await import(mod);
+  const client = new S3Client({ region: env.S3_REGION, endpoint: env.S3_ENDPOINT, forcePathStyle: !!env.S3_ENDPOINT, credentials: { accessKeyId: env.S3_ACCESS_KEY_ID!, secretAccessKey: env.S3_SECRET_ACCESS_KEY! } });
+  s3 = {
+    async put(key, data, mime) { await client.send(new PutObjectCommand({ Bucket: env.S3_BUCKET, Key: key, Body: data, ContentType: mime, ServerSideEncryption: 'AES256' })); },
+    async get(key) { const r = await client.send(new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: key })); return Buffer.from(await r.Body.transformToByteArray()); },
+  };
+  return s3;
+}
+export const storage = async (driver = env.STORAGE_DRIVER): Promise<Storage> => (driver === 's3' ? s3Storage() : local);
+
+// ------------------------------------------------------------------ authorization
+const ENTITY_RESOURCE: Record<string, string> = {
+  client: 'clients', lead: 'leads', proposal: 'proposals', project: 'projects', task: 'tasks', content_item: 'content-items', employee: 'employees',
+  journal: 'journals', invoice: 'invoices', expense: 'expenses', research: 'research', supplier: 'suppliers', marketing_plan: 'marketing-plans', social_profile: 'social-profiles',
+};
+
+export async function canAccessEntity(u: AuthUser, entityType: string, entityId: number | null, write = false): Promise<boolean> {
+  if (entityType === 'user_avatar') return u.kind !== 'CLIENT' || entityId === u.id;
+  if (entityType === 'folder' || entityType === 'orphan') return can(u, write ? 'documents.manage' : 'documents.view');
+  if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
+  if (entityType === 'approval') {
+    if (!entityId) return false;
+    const r = await prisma.approvalRequest.findUnique({ where: { id: entityId }, include: { steps: true } });
+    return !!r && (r.requestedById === u.id || r.steps.some((s) => s.assigneeId === u.id || s.roleKey === u.roleKey) || (u.isAdmin && u.kind !== 'CLIENT'));
+  }
+  if (entityType === 'chat_message') {
+    if (!entityId) return false;
+    const m = await prisma.chatMessage.findUnique({ where: { id: entityId }, select: { thread: { select: { members: { where: { userId: u.id } } } } } });
+    return !!m?.thread.members.length;
+  }
+  const key = ENTITY_RESOURCE[entityType];
+  if (!key || !entityId) return false;
+  const def = resourceDef(key);
+  const perm = write ? def.permissions.edit ?? def.permissions.view : def.permissions.view;
+  if (!can(u, perm)) return false;
+  const d = (prisma as unknown as Record<string, any>)[def.model];
+  return !!(await d.findFirst({ where: { AND: [{ id: entityId }, scopeWhere(def, u, perm)] }, select: { id: true } }));
+}
+
+// ------------------------------------------------------------------ routes
+export const filesRouter = Router();
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 10 } });
+
+export async function saveFile(u: AuthUser, file: { buffer: Buffer; originalname: string }, entityType: string, entityId: number | null, opts: { folderId?: number | null; visibility?: string } = {}) {
+  const filename = safeFilename(file.originalname);
+  const mime = sniffUpload(file.buffer, filename);
+  if (!mime) throw badRequest(`"${filename}" is not an allowed file type (images, PDF, MP4/WebM video, Office documents, CSV/TXT).`);
+  const key = `${entityType}/${new Date().toISOString().slice(0, 7)}/${randomToken(24)}`;
+  await (await storage()).put(key, file.buffer, mime);
+  return prisma.fileObject.create({ data: { entityType, entityId, folderId: opts.folderId ?? null, filename, storageKey: key, storage: env.STORAGE_DRIVER, mime, sizeBytes: file.buffer.length, sha256: sha256(file.buffer), visibility: opts.visibility ?? 'internal', uploadedById: u.id } });
+}
+
+filesRouter.post('/', upload.array('files', 10), route(async (req, res) => {
+  const u = currentUser(req);
+  const body = z.object({ entityType: z.string().regex(/^[a-z_]+$/), entityId: z.coerce.number().int().positive().optional(), folderId: z.coerce.number().int().positive().optional() }).parse(req.body);
+  if (!(await canAccessEntity(u, body.entityType, body.entityId ?? null, true))) throw forbidden('You cannot attach files to this record.');
+  const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+  if (!files.length) throw badRequest('Choose at least one file.');
+  const saved = [];
+  for (const f of files) saved.push(await saveFile(u, f, body.entityType, body.entityId ?? null, { folderId: body.folderId, visibility: u.kind === 'CLIENT' ? 'client' : 'internal' }));
+  await audit(prisma, u.id, 'file.uploaded', body.entityType, body.entityId ?? null, { files: saved.map((s) => ({ id: s.id, name: s.filename, size: s.sizeBytes })) }, req.ip);
+  res.status(201).json({ data: saved.map(({ storageKey: _k, ...rest }) => rest) });
+}));
+
+filesRouter.get('/', route(async (req, res) => {
+  const u = currentUser(req);
+  const q = z.object({ entityType: z.string(), entityId: z.coerce.number().int().optional(), folderId: z.coerce.number().int().optional() }).parse(req.query);
+  if (!(await canAccessEntity(u, q.entityType, q.entityId ?? null))) throw forbidden();
+  const rows = await prisma.fileObject.findMany({
+    where: { entityType: q.entityType, entityId: q.entityId, folderId: q.folderId, deletedAt: null, ...(u.kind === 'CLIENT' ? { visibility: { in: ['client', 'shared'] } } : {}) },
+    select: { id: true, filename: true, mime: true, sizeBytes: true, createdAt: true, visibility: true, uploadedBy: { select: { id: true, name: true } } }, orderBy: { createdAt: 'desc' },
+  });
+  res.json({ data: rows });
+}));
+
+filesRouter.get('/:id/download', route(async (req, res) => {
+  const u = currentUser(req);
+  const f = await prisma.fileObject.findUnique({ where: { id: intParam(req.params.id) } });
+  if (!f || f.deletedAt) throw notFound();
+  if (u.kind === 'CLIENT' && !['client', 'shared'].includes(f.visibility) && f.entityType !== 'content_item') throw forbidden();
+  if (!(await canAccessEntity(u, f.entityType, f.entityId))) throw forbidden();
+  let data: Buffer;
+  try {
+    data = await (await storage(f.storage === 's3' ? 's3' : 'local')).get(f.storageKey);
+  } catch {
+    throw notFound(f.storage === 'legacy' ? 'This legacy file has not been copied into the new storage yet (see DATABASE_MIGRATION_GUIDE.md → Files).' : 'File content is missing from storage.');
+  }
+  const inline = req.query.inline === '1' && /^(image|video)\/|application\/pdf/.test(f.mime);
+  res.setHeader('Content-Type', f.mime);
+  res.setHeader('Content-Length', String(data.length));
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox");
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.filename)}`);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.end(data);
+}));
+
+filesRouter.delete('/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  const f = await prisma.fileObject.findUnique({ where: { id: intParam(req.params.id) } });
+  if (!f || f.deletedAt) throw notFound();
+  if (f.uploadedById !== u.id && !(await canAccessEntity(u, f.entityType, f.entityId, true))) throw forbidden();
+  await prisma.fileObject.update({ where: { id: f.id }, data: { deletedAt: new Date() } });
+  await audit(prisma, u.id, 'file.deleted', f.entityType, f.entityId, { fileId: f.id, name: f.filename }, req.ip);
+  res.status(204).end();
+}));

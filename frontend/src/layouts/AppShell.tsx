@@ -1,0 +1,183 @@
+import { Suspense, useEffect, useState, useRef } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { io } from 'socket.io-client';
+import { toast } from 'sonner';
+import { Bell, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
+import { NAVIGATION, PORTAL_NAVIGATION, allowed } from '@/routes/navigation';
+import { useAuth } from '@/lib/auth';
+import { get, post, put, getToken, onTokenChange } from '@/lib/api';
+import { cn, fmtDateTime, duration } from '@/lib/utils';
+import { Button, DropdownMenu, Input, Skeleton } from '@/components/ui';
+
+type Theme = 'light' | 'dark' | 'system';
+function applyTheme(t: Theme) {
+  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('dark', dark);
+  try { localStorage.setItem('theme', t); } catch { /* storage unavailable */ }
+}
+
+export function AppShell() {
+  const { me, can, logout } = useAuth();
+  const nav = useNavigate();
+  const loc = useLocation();
+  const qc = useQueryClient();
+  const [collapsed, setCollapsed] = useState(me?.preferences.sidebar === 'collapsed');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>(((): Theme => { try { return (localStorage.getItem('theme') as Theme) || 'system'; } catch { return 'system'; } })());
+  const groups = me?.kind === 'CLIENT' ? PORTAL_NAVIGATION : NAVIGATION;
+
+  useEffect(() => { applyTheme(theme); }, [theme]);
+  useEffect(() => setMobileOpen(false), [loc.pathname]);
+
+  // Real-time notifications & chat events.
+  useEffect(() => {
+    let socket = io({ path: '/api/realtime', auth: { token: getToken() }, transports: ['websocket'] });
+    const wire = () => {
+      socket.on('notification', (n: { title: string; body: string }) => { qc.invalidateQueries({ queryKey: ['notifications'] }); toast(n.title, { description: n.body }); });
+      socket.on('chat:message', () => qc.invalidateQueries({ queryKey: ['chat'] }));
+    };
+    wire();
+    const off = onTokenChange((t) => { socket.disconnect(); if (t) { socket = io({ path: '/api/realtime', auth: { token: t }, transports: ['websocket'] }); wire(); } });
+    return () => { off(); socket.disconnect(); };
+  }, [qc]);
+
+  const notifications = useQuery({ queryKey: ['notifications', 'bell'], queryFn: () => get<{ data: { id: number; title: string; body: string; link: string | null; readAt: string | null; createdAt: string }[]; unread: number }>('/notifications', { limit: 15 }), refetchInterval: 60_000 });
+  const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<{ data: { elapsedSeconds: number; status: string; serverTime: string } | null }>('/time/timer'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
+  const [tick, setTick] = useState(0);
+  useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
+  const timerShown = timer.data?.data ? timer.data.data.elapsedSeconds + (timer.data.data.status === 'RUNNING' ? Math.floor((Date.now() - (timer.dataUpdatedAt || Date.now())) / 1000) : 0) : null;
+  void tick;
+
+  const toggleSidebar = () => { const next = !collapsed; setCollapsed(next); put('/auth/me/preferences', { sidebar: next ? 'collapsed' : 'expanded' }).catch(() => undefined); };
+
+  const sidebar = (
+    <nav aria-label="Main" className="flex h-full flex-col">
+      <Link to={me?.kind === 'CLIENT' ? '/portal' : '/'} className="flex h-14 items-center gap-2 border-b border-white/10 px-4">
+        <img src="/logo-mark.png" alt="" className="h-7 w-7 rounded" />
+        {!collapsed && <span className="font-semibold tracking-tight text-white">Dulan One</span>}
+      </Link>
+      <div className="scrollbar-none flex-1 overflow-y-auto px-2 py-3">
+        {groups.map((g) => {
+          const items = g.items.filter((i) => allowed(i, can));
+          if (!items.length) return null;
+          return (
+            <div key={g.label} className="mb-4">
+              {!collapsed && <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/40">{g.label}</p>}
+              {items.map((i) => (
+                <NavLink key={i.to} to={i.to} end={i.to === '/'} title={collapsed ? i.label : undefined} className={({ isActive }) => cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', isActive && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
+                  {({ isActive }) => (
+                    <>
+                      {isActive && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
+                      <i.icon className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-105" aria-hidden />
+                      {!collapsed && <span className="truncate">{i.label}</span>}
+                    </>
+                  )}
+                </NavLink>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </nav>
+  );
+
+  return (
+    <div className="flex h-full">
+      <aside className={cn('hidden shrink-0 bg-navy transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:block', collapsed ? 'w-16' : 'w-64')}>{sidebar}</aside>
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="animate-fade-in absolute inset-0 bg-navy/60 backdrop-blur-[1px]" onClick={() => setMobileOpen(false)} />
+          <aside className="animate-slide-in-left relative h-full w-72 bg-navy shadow-2xl">{sidebar}</aside>
+        </div>
+      )}
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {/* Subtle top navigation progress shimmer on route transitions */}
+        <div
+          key={`progress-${loc.pathname}`}
+          aria-hidden="true"
+          className="animate-nav-progress pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] bg-gradient-to-r from-primary via-accent to-primary"
+        />
+        <header className="flex h-14 items-center gap-2 border-b border-border bg-surface px-3">
+          <Button variant="ghost" size="icon" className="md:hidden" aria-label="Open menu" onClick={() => setMobileOpen(true)}><MenuIcon className="h-5 w-5" /></Button>
+          <Button variant="ghost" size="icon" className="hidden md:inline-flex" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleSidebar}>{collapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}</Button>
+          {me?.kind !== 'CLIENT' && <GlobalSearch />}
+          <div className="ml-auto flex items-center gap-1">
+            {timerShown !== null && <Link to="/time/timer" className="mr-1 hidden items-center gap-1 rounded-md bg-accent/10 px-2 py-1 text-xs font-medium text-accent sm:flex"><TimerIcon className="h-3.5 w-3.5" />{duration(timerShown)}</Link>}
+            {me?.kind !== 'CLIENT' && <DropdownMenu trigger={<Button variant="outline" size="sm" aria-label="Quick create"><Plus className="h-4 w-4" /><span className="hidden sm:inline">Create</span></Button>} items={[
+              ...(can('leads.create') ? [{ label: 'Lead', onSelect: () => nav('/r/leads?new=1') }] : []),
+              ...(can('clients.create') ? [{ label: 'Client', onSelect: () => nav('/r/clients?new=1') }] : []),
+              ...(can('projects.create') ? [{ label: 'Project', onSelect: () => nav('/projects?new=1') }] : []),
+              ...(can('projects.tasks.edit') ? [{ label: 'Task', onSelect: () => nav('/tasks?new=1') }] : []),
+              ...(can('social.content.create') ? [{ label: 'Content item', onSelect: () => nav('/social/calendar?new=1') }] : []),
+              ...(can('finance.invoices.manage') ? [{ label: 'Invoice', onSelect: () => nav('/finance/invoices/new') }] : []),
+              ...(can('finance.expenses.submit') ? [{ label: 'Expense / claim', onSelect: () => nav('/finance/expenses?new=1') }] : []),
+              ...(can('leave.request') ? [{ label: 'Leave request', onSelect: () => nav('/time/leave?new=1') }] : []),
+            ]} />}
+            <DropdownMenu trigger={<Button variant="ghost" size="icon" aria-label="Theme">{theme === 'dark' ? <Moon className="h-4 w-4" /> : theme === 'light' ? <Sun className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}</Button>} items={(['light', 'dark', 'system'] as Theme[]).map((t) => ({ label: t[0].toUpperCase() + t.slice(1), onSelect: () => { setTheme(t); put('/auth/me/preferences', { theme: t }).catch(() => undefined); } }))} />
+            <DropdownMenu trigger={<Button variant="ghost" size="icon" aria-label={`Notifications${notifications.data?.unread ? `, ${notifications.data.unread} unread` : ''}`} className="relative"><Bell className="h-4 w-4" />{!!notifications.data?.unread && <span className="absolute right-1 top-1 min-w-[16px] rounded-full bg-danger px-1 text-[10px] leading-4 text-white">{notifications.data.unread > 99 ? '99+' : notifications.data.unread}</span>}</Button>} items={[
+              ...(notifications.data?.data ?? []).slice(0, 8).map((n) => ({ label: <span className={cn('block max-w-[280px]', !n.readAt && 'font-medium')}><span className="block truncate">{n.title}</span><span className="block truncate text-xs text-subtle">{fmtDateTime(n.createdAt)} · {n.body}</span></span>, onSelect: () => { post('/notifications/read', { ids: [n.id] }).then(() => qc.invalidateQueries({ queryKey: ['notifications'] })); if (n.link) nav(n.link); } })),
+              'sep' as const,
+              { label: 'Mark all as read', onSelect: () => post('/notifications/read', { all: true }).then(() => qc.invalidateQueries({ queryKey: ['notifications'] })) },
+              { label: 'All notifications', onSelect: () => nav('/notifications') },
+            ]} />
+            <DropdownMenu trigger={<button className="ml-1 flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-fg" aria-label="Account menu">{me?.name.split(' ').map((s) => s[0]).slice(0, 2).join('')}</button>} items={[
+              { label: <span><span className="block font-medium">{me?.name}</span><span className="text-xs text-subtle">{me?.email}</span></span>, onSelect: () => nav('/account') },
+              { label: 'Security & password', icon: <KeyRound className="h-4 w-4" />, onSelect: () => nav('/account') },
+              'sep',
+              { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onSelect: () => { void logout().then(() => nav('/login')); } },
+            ]} />
+          </div>
+        </header>
+        <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
+          <Suspense
+            fallback={
+              <div className="space-y-4">
+                <Skeleton className="h-8 w-56" />
+                <div className="grid gap-3 sm:grid-cols-4">
+                  <Skeleton className="h-24" />
+                  <Skeleton className="h-24" />
+                  <Skeleton className="h-24" />
+                  <Skeleton className="h-24" />
+                </div>
+                <Skeleton className="h-64" />
+              </div>
+            }
+          >
+            <div key={loc.pathname} className="animate-page-enter">
+              <Outlet />
+            </div>
+          </Suspense>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function GlobalSearch() {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  const ref = useRef<HTMLInputElement>(null);
+  const r = useQuery({ queryKey: ['search', q], queryFn: () => get<{ data: { type: string; id: number; label: string; link: string }[] }>('/search', { q }), enabled: q.trim().length >= 2 });
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); ref.current?.focus(); } };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+  return (
+    <div className="relative w-full max-w-md">
+      <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-subtle" aria-hidden />
+      <Input ref={ref} value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onBlur={() => setTimeout(() => setOpen(false), 150)} placeholder="Search clients, projects, tasks…  (Ctrl K)" className="pl-8" aria-label="Global search" role="combobox" aria-expanded={open} />
+      {open && q.length >= 2 && (
+        <div className="absolute z-30 mt-1 w-full rounded-md border border-border bg-surface p-1 shadow-lg" role="listbox">
+          {r.isLoading ? <p className="p-2 text-sm text-subtle">Searching…</p> : !r.data?.data.length ? <p className="p-2 text-sm text-subtle">No results</p> : r.data.data.map((x) => (
+            <button key={`${x.type}-${x.id}`} role="option" aria-selected="false" className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-sm hover:bg-muted" onMouseDown={() => { nav(x.link); setQ(''); }}>
+              <span className="truncate">{x.label}</span><span className="text-xs capitalize text-subtle">{x.type}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,51 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { scopeFor, Grant } from '@dulan/domain';
+import { api, post, refreshSession, setToken, ApiError } from './api';
+
+export interface Me {
+  id: number; name: string; email: string; kind: 'STAFF' | 'CLIENT' | 'CONTRACTOR'; role: string; clientId: number | null; departmentId: number | null; employeeId: number | null;
+  permissions: Grant[]; isAdmin: boolean; preferences: { theme: string; sidebar: string; dashboard: unknown };
+}
+interface AuthState {
+  me: Me | null; loading: boolean;
+  login: (email: string, password: string, otp?: string) => Promise<'ok' | 'mfa'>;
+  logout: () => Promise<void>;
+  can: (permission: string) => boolean;
+  reload: () => Promise<void>;
+}
+const Ctx = createContext<AuthState | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [me, setMe] = useState<Me | null>(null);
+  const [loading, setLoading] = useState(true);
+  const qc = useQueryClient();
+  const reload = useCallback(async () => {
+    try { setMe((await api<{ data: Me }>('/auth/me')).data); } catch { setMe(null); }
+  }, []);
+  useEffect(() => {
+    (async () => { if (await refreshSession()) await reload(); setLoading(false); })();
+  }, [reload]);
+  const login = useCallback(async (email: string, password: string, otp?: string) => {
+    const r = await post<{ accessToken?: string; mfaRequired?: boolean }>('/auth/login', { email, password, otp });
+    if (r.mfaRequired) return 'mfa' as const;
+    if (!r.accessToken) throw new ApiError(500, 'LOGIN', 'Login failed.');
+    setToken(r.accessToken);
+    await reload();
+    return 'ok' as const;
+  }, [reload]);
+  const logout = useCallback(async () => {
+    await post('/auth/logout').catch(() => undefined);
+    setToken(null); setMe(null); qc.clear();
+  }, [qc]);
+  // UI permission checks mirror the server; the server always re-checks.
+  const can = useCallback((p: string) => !!me && scopeFor({ id: me.id, kind: me.kind, grants: me.permissions }, p) !== null, [me]);
+  const value = useMemo(() => ({ me, loading, login, logout, can, reload }), [me, loading, login, logout, can, reload]);
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+export function useAuth() {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('useAuth outside AuthProvider');
+  return v;
+}

@@ -1,0 +1,71 @@
+{
+  "name": "@dulan/backend",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc --noEmit -p . && esbuild src/server.ts src/seed/seed.ts src/seed/sample-data.ts src/jobs/worker.ts --bundle --platform=node --format=esm --packages=external --alias:@dulan/domain=../packages/domain/src/index.ts --outdir=dist",
+    "start": "node dist/server.js",
+    "typecheck": "tsc --noEmit -p .",
+    "lint": "eslint src --max-warnings=0",
+    "test": "vitest run",
+    "test:unit": "tsx --test src/tests/unit/*.test.ts",
+    "prisma:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:seed": "tsx src/seed/seed.ts",
+    "db:seed:sample": "tsx src/seed/sample-data.ts",
+    "jobs": "tsx src/jobs/worker.ts",
+    "build:fast": "esbuild src/server.ts src/seed/seed.ts src/seed/sample-data.ts src/jobs/worker.ts --bundle --platform=node --format=esm --packages=external --alias:@dulan/domain=../packages/domain/src/index.ts --outdir=dist"
+  },
+  "dependencies": {
+    "@dulan/domain": "*",
+    "@prisma/client": "6.2.1",
+    "bcryptjs": "2.4.3",
+    "cookie-parser": "1.4.7",
+    "cors": "2.8.5",
+    "dotenv": "16.4.7",
+    "exceljs": "4.4.0",
+    "express": "4.21.2",
+    "express-rate-limit": "7.5.0",
+    "helmet": "8.0.0",
+    "jsonwebtoken": "9.0.2",
+    "multer": "1.4.5-lts.1",
+    "nodemailer": "6.9.16",
+    "pdfkit": "0.15.2",
+    "pino": "9.6.0",
+    "pino-http": "10.4.0",
+    "socket.io": "4.8.1",
+    "zod": "3.24.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "2.4.6",
+    "@types/cookie-parser": "1.4.8",
+    "@types/cors": "2.8.17",
+    "@types/express": "4.17.21",
+    "@types/jsonwebtoken": "9.0.7",
+    "@types/multer": "1.4.12",
+    "@types/node": "22.10.2",
+    "@types/nodemailer": "6.4.17",
+    "@types/pdfkit": "0.13.8",
+    "@types/supertest": "6.0.2",
+    "esbuild": "0.24.2",
+    "eslint": "9.17.0",
+    "prisma": "6.2.1",
+    "supertest": "7.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "5.7.2",
+    "typescript-eslint": "8.18.1",
+    "vitest": "2.1.8"
+  },
+  "prisma": {
+    "seed": "tsx src/seed/seed.ts"
+  },
+  "optionalDependencies": {
+    "@aws-sdk/client-s3": "3.717.0"
+  }
+}

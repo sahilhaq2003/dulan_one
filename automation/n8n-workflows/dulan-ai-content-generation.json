@@ -1,0 +1,319 @@
+{
+  "name": "Dulan One \u2014 AI content generation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dulan-ai",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "name": "Dulan webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "dulan-ai"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the HMAC signature from Dulan One (header x-dulan-signature = HMAC-SHA256(rawBody, secret)).\nconst crypto = require('crypto');\nconst secret = $env.DULAN_WEBHOOK_SECRET;\nconst item = $input.first();\nconst raw = item.binary && item.binary.data ? Buffer.from(item.binary.data.data, 'base64').toString('utf8') : JSON.stringify(item.json.body);\nconst sig = item.json.headers['x-dulan-signature'];\nconst expected = crypto.createHmac('sha256', secret || '').update(raw).digest('hex');\nif (!secret || !sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {\n  throw new Error('Invalid signature');\n}\nconst body = JSON.parse(raw);\nif (body.type === 'ping') return [{ json: { ping: true } }];\nreturn [{ json: body }];"
+      },
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"accepted\": true, \"executionId\": $execution.id } }}",
+        "options": {}
+      },
+      "name": "Acknowledge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        440,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.purpose }}",
+                    "rightValue": "image",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "image"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "text"
+        }
+      },
+      "name": "Text or image?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        440,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build a Claude Messages API request from the minimised context sent by Dulan One.\nconst b = $input.first().json;\nconst ctx = JSON.stringify({ client: b.input.client, content: b.input.content, research: b.input.research }, null, 2);\nconst system = 'You are a senior social media strategist and copywriter for a Sri Lankan digital agency. Write accurate, brand-safe text. Never invent prices, statistics, testimonials or claims. Output plain text.';\nconst task = b.purpose === 'design_prompt'\n  ? 'Write a detailed prompt for an image-generation service (composition, subject, style, brand colours, text overlay).'\n  : `Task: ${b.purpose}. Produce ${b.input.variants || 1} option(s).`;\nreturn [{ json: { ...b, anthropicBody: { model: $env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 2000, system, messages: [{ role: 'user', content: `${task}\\nInstructions: ${b.input.instructions || 'none'}\\n\\nContext:\\n${ctx}` }] } } }];"
+      },
+      "name": "Build Claude request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-api-key",
+              "value": "={{ $env.ANTHROPIC_API_KEY }}"
+            },
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.anthropicBody) }}",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "Claude Messages API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.IMAGE_API_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.IMAGE_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ prompt: $json.input.instructions, brand: $json.input.client, variants: $json.input.variants || 1 }) }}",
+        "options": {
+          "timeout": 180000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "Image generation service (configure)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        220
+      ],
+      "notes": "Replace with your chosen image service. It must return { images: [{ url }] } with HTTPS URLs, or adapt the callback node."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Sign and prepare the callback payload for Dulan One.\nconst crypto = require('crypto');\nconst src = $('Verify signature').first().json;\nconst r = $input.first().json;\nconst text = Array.isArray(r.content) ? r.content.filter(c => c.type === 'text').map(c => c.text).join('\\n') : (r.output || '');\nconst images = Array.isArray(r.images) ? r.images.filter(u => typeof u === 'string' || u.url).map(u => ({ url: u.url || u })) : [];\nconst payload = { generationId: src.generationId, callbackToken: src.callbackToken, status: r.error ? 'failed' : 'succeeded', output: text || undefined, images: images.length ? images : undefined, executionId: String($execution.id), error: r.error ? String(r.error.message || r.error) : undefined, usage: r.usage ? { inputTokens: r.usage.input_tokens, outputTokens: r.usage.output_tokens } : undefined };\nconst body = JSON.stringify(payload);\nreturn [{ json: { callbackUrl: src.callbackUrl, body, signature: crypto.createHmac('sha256', $env.DULAN_WEBHOOK_SECRET).update(body).digest('hex') } }];"
+      },
+      "name": "Sign callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callbackUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-dulan-signature",
+              "value": "={{ $json.signature }}"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.body }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "name": "Callback to Dulan One",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "Dulan webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Text or image?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Text or image?": {
+      "main": [
+        [
+          {
+            "node": "Image generation service (configure)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Claude request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Claude request": {
+      "main": [
+        [
+          {
+            "node": "Claude Messages API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Messages API": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image generation service (configure)": {
+      "main": [
+        [
+          {
+            "node": "Sign callback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign callback": {
+      "main": [
+        [
+          {
+            "node": "Callback to Dulan One",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "dulan-one"
+    }
+  ]
+}

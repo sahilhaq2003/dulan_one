@@ -1,0 +1,142 @@
+/**
+ * Role-based access control. Permissions are strings ("module.action"); a role
+ * grants a permission with a record scope. Roles and grants live in the
+ * database and are editable by administrators; these are the seed defaults.
+ */
+export type Scope = 'all' | 'department' | 'team' | 'assigned' | 'own';
+export const SCOPE_RANK: Record<Scope, number> = { own: 0, assigned: 1, team: 2, department: 3, all: 4 };
+
+export const PERMISSIONS = {
+  'dashboard.view': 'View dashboards',
+  'dashboard.finance': 'See financial KPIs on dashboards',
+  'clients.view': 'View clients', 'clients.create': 'Create clients', 'clients.edit': 'Edit clients', 'clients.delete': 'Archive clients',
+  'leads.view': 'View leads', 'leads.create': 'Create leads', 'leads.edit': 'Edit leads', 'leads.delete': 'Archive leads', 'leads.import': 'Import leads',
+  'sales.pipeline.view': 'View sales pipeline', 'sales.deals.manage': 'Manage deals & convert won deals', 'sales.calls.log': 'Log sales calls & shifts',
+  'sales.calls.review': 'Review sales calls', 'sales.commissions.view': 'View commissions', 'sales.targets.manage': 'Manage sales targets',
+  'quotations.manage': 'Manage quotations', 'proposals.manage': 'Manage proposals',
+  'services.view': 'View service catalogue', 'services.manage': 'Manage services', 'packages.manage': 'Manage service packages',
+  'projects.view': 'View projects', 'projects.create': 'Create projects', 'projects.edit': 'Edit projects', 'projects.delete': 'Archive projects',
+  'projects.tasks.edit': 'Create and edit tasks', 'projects.tasks.complete': 'Complete and review tasks',
+  'projects.templates.manage': 'Manage project templates', 'projects.finance.view': 'View project finance', 'projects.risks.manage': 'Manage risks & issues',
+  'projects.changes.manage': 'Manage change requests',
+  'social.view': 'View social media workspace', 'social.clients.manage': 'Manage social client onboarding', 'social.plans.manage': 'Manage monthly plans & campaigns',
+  'social.research.edit': 'Create research', 'social.research.approve': 'Approve research', 'social.content.create': 'Create content items',
+  'social.content.edit': 'Edit content & move through production', 'social.content.approve': 'Internal content approval',
+  'social.content.client_review': 'Client review of content', 'social.publish': 'Schedule & publish content', 'social.ads.manage': 'Manage advertising budgets & metrics',
+  'social.reports.manage': 'Generate client reports', 'social.ai.use': 'Use AI content generation',
+  'time.track': 'Track own time', 'time.view_team': 'View team time & workload', 'time.approve': 'Approve timesheets', 'time.reports': 'Time reports',
+  'time.rates.manage': 'Manage labour rates & see labour cost', 'attendance.manage': 'Manage attendance',
+  'finance.view': 'View finance', 'finance.journals.post': 'Post journals', 'finance.invoices.manage': 'Manage invoices', 'finance.receipts.manage': 'Record receipts',
+  'finance.expenses.submit': 'Submit expenses & claims', 'finance.expenses.approve': 'Approve expenses', 'finance.cheques.manage': 'Manage cheques',
+  'finance.payroll.view': 'View payroll', 'finance.payroll.manage': 'Run payroll', 'finance.periods.close': 'Close financial periods',
+  'finance.reports': 'Financial reports', 'finance.team_payments.manage': 'Team fees & payment advices',
+  'employees.view': 'View employees', 'employees.manage': 'Manage employees', 'employees.private': 'See salary, NIC & bank details',
+  'departments.manage': 'Manage departments', 'leave.request': 'Request leave', 'leave.approve': 'Approve leave',
+  'documents.view': 'View documents', 'documents.manage': 'Manage documents', 'chat.use': 'Use internal chat',
+  'approvals.view': 'Use approval centre', 'reports.view': 'View reports', 'reports.export': 'Export reports',
+  'admin.users': 'Manage users', 'admin.roles': 'Manage roles & permissions', 'admin.settings': 'System settings',
+  'admin.workflows': 'Workflow settings', 'admin.integrations': 'Manage integrations', 'admin.audit': 'View audit logs',
+  'portal.access': 'Client portal access',
+} as const;
+export type Permission = keyof typeof PERMISSIONS;
+export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
+
+export type Grant = { permission: string; scope: Scope };
+export interface RoleDef { key: string; name: string; grants: (string | [string, Scope])[] }
+
+const staffBase: (string | [string, Scope])[] = [
+  'dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', 'documents.view', 'finance.expenses.submit',
+  ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned'], ['clients.view', 'assigned'], 'services.view',
+];
+
+export const DEFAULT_ROLES: RoleDef[] = [
+  { key: 'super_admin', name: 'Super Administrator', grants: ['*'] },
+  { key: 'director', name: 'CEO or Director', grants: ALL_PERMISSIONS.filter((p) => p !== 'portal.access' && p !== 'social.content.client_review') },
+  { key: 'operations_manager', name: 'Operations Manager', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'clients.create', 'clients.edit', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.templates.manage', 'projects.finance.view', 'projects.risks.manage', 'projects.changes.manage', 'time.view_team', 'time.approve', 'time.reports', 'employees.view', 'leave.approve', 'social.view', 'reports.view', 'reports.export', 'services.manage', 'packages.manage', 'documents.manage'] },
+  { key: 'department_manager', name: 'Department Manager', grants: [...staffBase, ['projects.view', 'department'], ['projects.tasks.complete', 'department'], ['time.view_team', 'department'], ['time.approve', 'department'], ['employees.view', 'department'], ['leave.approve', 'department'], 'reports.view'] },
+  { key: 'project_manager', name: 'Project Manager', grants: [...staffBase, 'clients.view', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.risks.manage', 'projects.changes.manage', 'projects.templates.manage', ['projects.finance.view', 'assigned'], ['time.view_team', 'team'], ['time.approve', 'team'], 'reports.view'] },
+  { key: 'marketing_manager', name: 'Marketing Manager', grants: [...staffBase, 'clients.view', 'clients.edit', 'leads.view', 'proposals.manage', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.complete', 'social.view', 'social.clients.manage', 'social.plans.manage', 'social.research.edit', 'social.research.approve', 'social.content.create', 'social.content.edit', 'social.content.approve', 'social.publish', 'social.ads.manage', 'social.reports.manage', 'social.ai.use', ['time.view_team', 'department'], ['time.approve', 'department'], 'reports.view'] },
+  { key: 'account_manager', name: 'Account Manager', grants: [...staffBase, ['clients.view', 'assigned'], ['clients.edit', 'assigned'], ['projects.view', 'assigned'], 'social.view', 'social.content.edit', 'social.content.approve', 'social.reports.manage', 'proposals.manage', 'quotations.manage'] },
+  { key: 'sales_manager', name: 'Sales Manager', grants: [...staffBase, 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.import', 'clients.view', 'clients.create', 'sales.pipeline.view', 'sales.deals.manage', 'sales.calls.log', 'sales.calls.review', 'sales.commissions.view', 'sales.targets.manage', 'quotations.manage', 'proposals.manage', ['time.view_team', 'team'], 'reports.view'] },
+  { key: 'sales_executive', name: 'Sales Executive', grants: [...staffBase, ['leads.view', 'own'], 'leads.create', ['leads.edit', 'own'], 'sales.pipeline.view', 'sales.calls.log', ['sales.commissions.view', 'own'], ['quotations.manage', 'own'], ['proposals.manage', 'own']] },
+  { key: 'research_executive', name: 'Research Executive', grants: [...staffBase, 'social.view', 'social.research.edit', 'social.ai.use'] },
+  { key: 'graphic_designer', name: 'Graphic Designer', grants: [...staffBase, 'social.view', 'social.content.edit', 'social.ai.use'] },
+  { key: 'content_creator', name: 'Content Creator', grants: [...staffBase, 'social.view', 'social.content.create', 'social.content.edit', 'social.ai.use'] },
+  { key: 'video_editor', name: 'Video Editor', grants: [...staffBase, 'social.view', 'social.content.edit'] },
+  { key: 'software_developer', name: 'Software Developer', grants: [...staffBase, 'documents.view'] },
+  { key: 'finance_officer', name: 'Finance Officer', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'projects.view', 'projects.finance.view', 'finance.view', 'finance.journals.post', 'finance.invoices.manage', 'finance.receipts.manage', 'finance.expenses.approve', 'finance.cheques.manage', 'finance.payroll.view', 'finance.payroll.manage', 'finance.reports', 'finance.team_payments.manage', 'time.rates.manage', 'employees.view', 'employees.private', 'reports.view', 'reports.export'] },
+  { key: 'hr_officer', name: 'HR Officer', grants: [...staffBase, 'employees.view', 'employees.manage', 'employees.private', 'departments.manage', 'leave.approve', 'attendance.manage', 'time.view_team', 'finance.payroll.view', 'documents.manage'] },
+  { key: 'employee', name: 'Employee', grants: staffBase },
+  { key: 'intern', name: 'Intern', grants: ['dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned']] },
+  { key: 'external_contractor', name: 'External Contractor', grants: ['dashboard.view', 'time.track', ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned'], 'approvals.view'] },
+  { key: 'client', name: 'Client', grants: ['portal.access', ['social.content.client_review', 'own'], 'approvals.view'] },
+];
+
+/** Legacy role name → new role key (legacy roles table had 7 roles). */
+export const LEGACY_ROLE_MAP: Record<string, string> = {
+  Admin: 'super_admin',
+  Developer: 'software_developer',
+  Finance: 'finance_officer',
+  HR: 'hr_officer',
+  'Marketing Manager': 'marketing_manager',
+  Sales: 'sales_executive',
+  'Sales Manager': 'sales_manager',
+};
+
+export function expandGrants(def: RoleDef): Grant[] {
+  return def.grants.map((g) => (Array.isArray(g) ? { permission: g[0], scope: g[1] } : { permission: g, scope: 'all' as Scope }))
+    // keep widest scope if listed twice
+    .reduce<Grant[]>((acc, g) => {
+      const i = acc.findIndex((x) => x.permission === g.permission);
+      if (i < 0) acc.push(g);
+      else if (SCOPE_RANK[g.scope] > SCOPE_RANK[acc[i].scope]) acc[i] = g;
+      return acc;
+    }, []);
+}
+
+export interface Principal {
+  id: number;
+  kind?: 'STAFF' | 'CLIENT' | 'CONTRACTOR';
+  grants: Grant[];
+  departmentId?: number | null;
+  clientId?: number | null;
+}
+
+function match(grant: string, perm: string): boolean {
+  if (grant === '*' || grant === perm) return true;
+  return grant.endsWith('.*') && perm.startsWith(grant.slice(0, -1));
+}
+
+/** Widest scope the principal has for a permission, or null if denied. */
+export function scopeFor(p: Principal, perm: string): Scope | null {
+  let best: Scope | null = null;
+  for (const g of p.grants) if (match(g.permission, perm) && (best === null || SCOPE_RANK[g.scope] > SCOPE_RANK[best])) best = g.scope;
+  // Clients are always restricted to their own records, whatever a role says.
+  if (best && p.kind === 'CLIENT') return 'own';
+  return best;
+}
+
+export const can = (p: Principal, perm: string): boolean => scopeFor(p, perm) !== null;
+
+/** Record-level check given the facts about a record. */
+export interface RecordFacts {
+  ownerIds?: (number | null | undefined)[]; // creator/owner/account manager
+  assigneeIds?: (number | null | undefined)[]; // assignees/members
+  teamUserIds?: (number | null | undefined)[]; // direct reports of the principal
+  departmentId?: number | null;
+  clientId?: number | null;
+}
+export function canAccessRecord(p: Principal, perm: string, r: RecordFacts): boolean {
+  const scope = scopeFor(p, perm);
+  if (!scope) return false;
+  if (p.kind === 'CLIENT') return r.clientId != null && r.clientId === p.clientId;
+  const isOwner = (r.ownerIds ?? []).includes(p.id);
+  const isAssigned = isOwner || (r.assigneeIds ?? []).includes(p.id);
+  switch (scope) {
+    case 'all': return true;
+    case 'department': return isAssigned || (r.departmentId != null && r.departmentId === p.departmentId);
+    case 'team': return isAssigned || (r.teamUserIds ?? []).some((id) => id != null && [...(r.ownerIds ?? []), ...(r.assigneeIds ?? [])].includes(id));
+    case 'assigned': return isAssigned;
+    case 'own': return isOwner;
+  }
+}
