@@ -73,7 +73,7 @@ pm2 save --force >/dev/null
 # Restore PM2 processes after a reboot (user crontab; no root needed).
 NODE_BIN="$(dirname "$(command -v node)")"
 CRON_LINE="@reboot PATH=$NODE_BIN:/usr/bin:/bin $NODE_BIN/pm2 resurrect >/dev/null 2>&1"
-( crontab -l 2>/dev/null | grep -v 'pm2 resurrect' ; echo "$CRON_LINE" ) | crontab -
+{ { crontab -l 2>/dev/null || true; } | { grep -v 'pm2 resurrect' || true; }; echo "$CRON_LINE"; } | crontab -
 
 log "Health check"
 URL="http://127.0.0.1:$PORT/"; [ "$ROLE" = api ] && URL="http://127.0.0.1:$PORT/api/health/ready"
