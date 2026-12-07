@@ -2,11 +2,12 @@
  * Accessible UI primitives (Radix-based where behaviour matters: dialogs,
  * menus, tabs). Kept in one module so the design system stays consistent.
  */
-import { forwardRef, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, useState } from 'react';
+import { forwardRef, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { X, Loader2, Inbox, AlertTriangle, ChevronLeft, ChevronRight } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
+import { X, Loader2, Inbox, AlertTriangle, ChevronLeft, ChevronRight, ChevronDown, Check, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'outline';
@@ -34,6 +35,116 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 Textarea.displayName = 'Textarea';
 export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(({ className, ...p }, ref) => <select ref={ref} className={cn(field, 'h-9 pr-8', className)} {...p} />);
 Select.displayName = 'Select';
+
+export interface SelectOption { value: string; label: string; hint?: string }
+export function SearchableSelect({
+  options, value, onChange, placeholder = 'Select…', searchPlaceholder = 'Search…',
+  id, disabled, clearable = true, onSearch, loading, className,
+}: {
+  options: SelectOption[];
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  searchPlaceholder?: string;
+  id?: string;
+  disabled?: boolean;
+  clearable?: boolean;
+  onSearch?: (q: string) => void;
+  loading?: boolean;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const selected = options.find((o) => o.value === value);
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.label.toLowerCase().includes(q) || (o.hint && o.hint.toLowerCase().includes(q)));
+  }, [options, query]);
+
+  const handleSearch = (next: string) => {
+    setQuery(next);
+    onSearch?.(next);
+  };
+
+  return (
+    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) handleSearch(''); }}>
+      <Popover.Trigger asChild>
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          className={cn(field, 'flex h-9 items-center justify-between gap-2 text-left', !selected && 'text-subtle', className)}
+        >
+          <span className="truncate">{selected ? selected.label : placeholder}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            {clearable && value && !disabled && (
+              <span
+                role="button"
+                tabIndex={-1}
+                aria-label="Clear selection"
+                onClick={(e) => { e.stopPropagation(); onChange(''); }}
+                className="rounded p-0.5 text-subtle hover:bg-muted hover:text-fg"
+              >
+                <X className="h-3.5 w-3.5" />
+              </span>
+            )}
+            <ChevronDown className={cn('h-4 w-4 text-subtle transition-transform duration-150', open && 'rotate-180')} />
+          </span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="start"
+          sideOffset={4}
+          className="animate-dropdown-in z-[60] w-[var(--radix-popover-trigger-width)] min-w-[220px] rounded-lg border border-border bg-surface p-1.5 shadow-xl"
+        >
+          <div className="relative mb-1.5">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => handleSearch(e.target.value)}
+              placeholder={searchPlaceholder}
+              className="h-8 w-full rounded-md border border-border bg-bg pl-8 pr-2.5 text-xs text-fg placeholder:text-subtle focus:border-primary focus:outline-none"
+            />
+          </div>
+          <div className="max-h-60 overflow-y-auto">
+            {loading && !filtered.length ? (
+              <div className="flex items-center justify-center py-4 text-xs text-subtle">
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> Loading…
+              </div>
+            ) : !filtered.length ? (
+              <div className="py-4 text-center text-xs text-subtle">No matches found</div>
+            ) : (
+              filtered.map((o) => {
+                const active = o.value === value;
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    onClick={() => { onChange(o.value); setOpen(false); handleSearch(''); }}
+                    className={cn(
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-muted',
+                      active && 'bg-primary/10 font-medium text-primary',
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate">
+                      <span>{o.label}</span>
+                      {o.hint && <span className="ml-1.5 text-xs text-subtle">{o.hint}</span>}
+                    </span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 export function Field({ label, error, help, children, required, htmlFor }: { label: string; error?: string; help?: string; children: ReactNode; required?: boolean; htmlFor?: string }) {
   return (
@@ -214,7 +325,7 @@ export function Pagination({ page, pages, onPage }: { page: number; pages: numbe
 }
 
 export interface ColumnDef<T> { key: string; header: string; cell?: (row: T) => ReactNode; align?: 'right'; className?: string; sortable?: boolean }
-export function DataTable<T extends { id?: number | string }>({ columns, rows, loading, onRowClick, sort, onSort, empty }: { columns: ColumnDef<T>[]; rows: T[]; loading?: boolean; onRowClick?: (r: T) => void; sort?: { field: string; dir: 'asc' | 'desc' }; onSort?: (field: string) => void; empty?: ReactNode }) {
+export function DataTable<T extends Record<string, any> = any>({ columns, rows, loading, onRowClick, sort, onSort, empty }: { columns: ColumnDef<T>[]; rows: T[]; loading?: boolean; onRowClick?: (r: T) => void; sort?: { field: string; dir: 'asc' | 'desc' }; onSort?: (field: string) => void; empty?: ReactNode }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
       <table className="w-full text-sm">

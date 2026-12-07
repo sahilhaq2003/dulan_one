@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Trash2 } from 'lucide-react';
 import { get, post, newRequestKey } from '@/lib/api';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, SearchableSelect, Select, Textarea } from '@/components/ui';
 import { RefSelect } from './ResourceForm';
 import { today, money } from '@/lib/utils';
 
@@ -13,7 +13,17 @@ const useAccounts = (type?: string, bank?: boolean) => useQuery({ queryKey: ['ac
 
 export function AccountSelect({ value, onChange, type, bank, id }: { value: string; onChange: (v: string) => void; type?: string; bank?: boolean; id?: string }) {
   const a = useAccounts(type, bank);
-  return <Select id={id} value={value} onChange={(e) => onChange(e.target.value)}><option value="">Select account…</option>{a.data?.map((x) => <option key={x.code} value={x.code}>{x.code} · {x.name}</option>)}</Select>;
+  return (
+    <SearchableSelect
+      id={id}
+      value={value}
+      onChange={onChange}
+      placeholder="Select account…"
+      searchPlaceholder="Search code or account name…"
+      loading={a.isLoading}
+      options={(a.data ?? []).map((x) => ({ value: x.code, label: `${x.code} · ${x.name}`, hint: x.type }))}
+    />
+  );
 }
 
 function ExpenseCreate({ onDone }: Props) {

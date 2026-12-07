@@ -12,7 +12,7 @@ const TEST_DB = process.env.TEST_DATABASE_URL;
 const run = TEST_DB && !/dulanpro_dp1|prod/i.test(TEST_DB) ? describe : describe.skip;
 
 run('Dulan One API (integration)', () => {
-  let request: typeof import('supertest').default;
+  let request: typeof import('supertest');
   let app: import('express').Express;
   let prisma: typeof import('../../lib/core.js').prisma;
   const tokens: Record<string, string> = {};

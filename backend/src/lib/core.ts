@@ -3,7 +3,7 @@
  * validation, pagination and money/date conversions.
  */
 import { PrismaClient, Prisma } from '@prisma/client';
-import pino from 'pino';
+import { pino } from 'pino';
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import { ZodError, ZodTypeAny, z } from 'zod';
 import { toMinor, fromMinor, Minor, MoneyError, AccountingError, TimeError, WorkflowError, ApprovalError } from '@dulan/domain';

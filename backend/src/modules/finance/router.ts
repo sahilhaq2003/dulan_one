@@ -19,6 +19,7 @@ import { renderInvoicePdf } from './pdf.js';
 export const financeRouter = Router();
 financeRouter.use('/finance', staffOnly);
 const money = z.union([z.string(), z.number()]).transform((v) => toMinor(String(v)));
+const optMoney = z.union([z.string(), z.number(), z.null(), z.undefined()]).transform((v) => toMinor(v === null || v === undefined || String(v).trim() === '' ? '0' : String(v)));
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10); // Asia/Colombo date
 const rk = z.string().regex(/^[a-zA-Z0-9-]{16,64}$/, 'Missing request key.');
@@ -297,7 +298,7 @@ financeRouter.post('/finance/expenses/:id/pay', route(async (req, res) => {
 financeRouter.post('/finance/payroll', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'finance.payroll.manage');
-  const b = z.object({ employeeId: z.number().int().positive(), period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), date: isoDate, base: money, allowances: money.default('0'), commission: money.default('0'), epfEarnings: money.default('0'), apit: money.default('0'), deductions: money.default('0'), requestKey: rk }).parse(req.body);
+  const b = z.object({ employeeId: z.number().int().positive(), period: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/), date: isoDate, base: money, allowances: optMoney, commission: optMoney, epfEarnings: optMoney, apit: optMoney, deductions: optMoney, requestKey: rk }).parse(req.body);
   const out = await prisma.$transaction(async (tx) => {
     const emp = await tx.employee.findUnique({ where: { id: b.employeeId } });
     if (!emp) throw badRequest('Employee not found.');

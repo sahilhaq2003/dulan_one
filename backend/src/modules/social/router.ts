@@ -172,7 +172,7 @@ socialRouter.post('/social/content/:id/versions', upload.array('files', 10), rou
   const note = z.string().max(2000).optional().parse(req.body.note);
   const keep = z.string().optional().parse(req.body.keepFileIds);
   const files = (req.files as Express.Multer.File[] | undefined) ?? [];
-  const saved = [];
+  const saved: Awaited<ReturnType<typeof saveFile>>[] = [];
   for (const f of files) saved.push(await saveFile(u, f, 'content_item', c.id, { visibility: 'shared' }));
   const prevIds = keep ? keep.split(',').map(Number).filter((n) => n > 0) : [];
   const v = await prisma.$transaction(async (tx) => {

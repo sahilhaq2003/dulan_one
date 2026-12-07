@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 import { ResourceDef, FieldDef, buildSchema } from '@dulan/domain';
 import { get, post, patch, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Button, Field, Input, Select, Textarea } from '@/components/ui';
+import { Button, Field, Input, SearchableSelect, Select, Textarea } from '@/components/ui';
 import { toLocalInput, fromLocalInput, titleCase } from '@/lib/utils';
 
 export function RefSelect({ resource, value, onChange, id, disabled, placeholder = 'Select…' }: { resource: string; value: number | null | undefined; onChange: (v: number | null) => void; id?: string; disabled?: boolean; placeholder?: string }) {
@@ -15,13 +15,17 @@ export function RefSelect({ resource, value, onChange, id, disabled, placeholder
   const current = useQuery({ queryKey: ['lookup', resource, 'id', value], queryFn: () => get<{ data: { id: number; label: string }[] }>(`/lookup/${resource}`, { ids: value }), enabled: !!value, staleTime: 300_000 });
   const list = [...(current.data?.data ?? []), ...(opts.data?.data ?? []).filter((o) => o.id !== value)];
   return (
-    <div className="flex gap-1">
-      <Select id={id} disabled={disabled} value={value ?? ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} className="flex-1">
-        <option value="">{placeholder}</option>
-        {list.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-      </Select>
-      <Input aria-label={`Filter ${resource}`} placeholder="Filter" value={q} onChange={(e) => setQ(e.target.value)} className="w-24" />
-    </div>
+    <SearchableSelect
+      id={id}
+      disabled={disabled}
+      placeholder={placeholder}
+      searchPlaceholder={`Search ${resource.replace(/-/g, ' ')}…`}
+      value={value ? String(value) : ''}
+      onChange={(v) => onChange(v ? Number(v) : null)}
+      onSearch={setQ}
+      loading={opts.isLoading}
+      options={list.map((o) => ({ value: String(o.id), label: o.label }))}
+    />
   );
 }
 
@@ -83,6 +87,22 @@ export function ResourceForm({ def, record, onSaved, onCancel, presets }: { def:
             <div key={f.name} className={wide ? 'sm:col-span-2' : undefined}>
               <Field label={f.label} required={f.required && !editing} error={err} help={f.help} htmlFor={id}>
                 {f.type === 'ref' ? <Controller control={form.control} name={f.name} render={({ field }) => <RefSelect id={id} resource={f.ref!.resource} value={(field.value as number) || null} onChange={field.onChange} />} />
+                  : f.type === 'select' && (f.options?.length ?? 0) > 6 ? (
+                    <Controller
+                      control={form.control}
+                      name={f.name}
+                      render={({ field }) => (
+                        <SearchableSelect
+                          id={id}
+                          value={String(field.value ?? '')}
+                          onChange={field.onChange}
+                          placeholder="Select…"
+                          searchPlaceholder={`Search ${f.label.toLowerCase()}…`}
+                          options={f.options!.filter(Boolean).map((o) => ({ value: o, label: titleCase(o) }))}
+                        />
+                      )}
+                    />
+                  )
                   : f.type === 'select' ? <Select id={id} {...form.register(f.name)}><option value="">—</option>{f.options!.filter(Boolean).map((o) => <option key={o} value={o}>{titleCase(o)}</option>)}</Select>
                   : f.type === 'textarea' || f.type === 'json' ? <Textarea id={id} rows={f.type === 'json' ? 6 : 3} className={f.type === 'json' ? 'font-mono text-xs' : undefined} {...form.register(f.name)} />
                   : f.type === 'boolean' ? <div className="flex h-9 items-center"><input id={id} type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" {...form.register(f.name)} /></div>

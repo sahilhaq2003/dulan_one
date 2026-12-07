@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { Plus, Trash2, FileDown, Link2 } from 'lucide-react';
 import { get, post, download, newRequestKey, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
+import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, SearchableSelect, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { ResourceListPage } from '@/modules/resources/ResourcePages';
 import { AccountSelect, LineItemsEditor, LineItem, CUSTOM_CREATE } from '@/modules/resources/customCreate';
@@ -182,27 +182,220 @@ export function ExpensesPage() {
 
 export function PayrollPage() {
   const { can } = useAuth();
+  const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const [pay, setPay] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
   const mine = useQuery({ queryKey: ['my-payslips'], queryFn: () => get<{ data: any[] }>('/finance/payroll/mine') });
   const list = useQuery({ queryKey: ['payslips'], queryFn: () => get<Paged<any>>('/r/payslips', { pageSize: 100 }), enabled: can('finance.payroll.view') });
+  const emps = useQuery({ queryKey: ['employees-payroll'], queryFn: () => get<Paged<{ id: number; name: string; employmentType: string }>>('/r/employees', { pageSize: 200 }), enabled: can('finance.payroll.view') });
+  const empById = (id: number) => emps.data?.data.find((e) => e.id === id);
   const [f, setF] = useState({ employeeId: null as number | null, period: today().slice(0, 7), date: today(), base: '', allowances: '0', commission: '0', epfEarnings: '', apit: '0', deductions: '0' });
   const [key, setKey] = useState(newRequestKey);
+
+  const selectedEmp = f.employeeId ? empById(f.employeeId) : undefined;
+  const isContractor = !!selectedEmp && ['CONTRACT', 'FREELANCE', 'Contractor'].includes(selectedEmp.employmentType);
+  const numVal = (s: string) => { const n = Number(String(s || '0').replace(/,/g, '')); return Number.isFinite(n) && n >= 0 ? n : 0; };
+  const gross = numVal(f.base) + numVal(f.allowances) + numVal(f.commission);
+  const epfBase = numVal(f.epfEarnings);
+  const epfEmp = Math.round(epfBase * 8) / 100;
+  const epfEr = Math.round(epfBase * 12) / 100;
+  const etfEr = Math.round(epfBase * 3) / 100;
+  const net = gross - epfEmp - numVal(f.apit) - numVal(f.deductions);
+
   return (
     <div className="space-y-4">
-      <PageHeader title="Payroll" description="EPF/ETF percentages come from settings; APIT is entered from the current tax tables. Contractors are paid through team payments." actions={can('finance.payroll.manage') && <Button onClick={() => setOpen(true)}>Run payroll</Button>} />
-      {can('finance.payroll.view') ? <DataTable rows={list.data?.data ?? []} loading={list.isLoading} columns={[{ key: 'period', header: 'Period' }, { key: 'employeeId', header: 'Employee', cell: (p) => `#${p.employeeId}` }, { key: 'gross', header: 'Gross', align: 'right', cell: (p) => money(p.gross) }, { key: 'net', header: 'Net', align: 'right', cell: (p) => money(p.net) }, { key: 'status', header: 'Status', cell: (p) => <Badge tone={statusTone(p.status)}>{p.status}</Badge> }, { key: 'a', header: '', cell: (p) => p.status === 'Posted' && can('finance.payroll.manage') && <Button size="sm" onClick={() => setPay({ id: p.id, date: today(), bankAccount: '', reference: '', key: newRequestKey() })}>Pay</Button> }]} empty={<EmptyState title="No payroll yet" />} />
-        : <Card title="My payslips">{!mine.data?.data.length ? <EmptyState title="No payslips" /> : mine.data.data.map((p) => <p key={p.id} className="text-sm">{p.period}: net {money(p.net)} ({p.status})</p>)}</Card>}
-      <Modal open={open} onOpenChange={setOpen} title="Run payroll" wide footer={<Button onClick={async () => { try { await post('/finance/payroll', { ...f, epfEarnings: f.epfEarnings || '0', requestKey: key }); toast.success('Payroll posted'); setKey(newRequestKey()); setOpen(false); list.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Post payroll</Button>}>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Employee" required><RefSelect resource="employees" value={f.employeeId} onChange={(v) => setF({ ...f, employeeId: v })} /></Field>
-          <Field label="Period (YYYY-MM)"><Input value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} /></Field>
-          <Field label="Posting date"><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
-          {(['base', 'allowances', 'commission', 'epfEarnings', 'apit', 'deductions'] as const).map((k) => <Field key={k} label={titleCase(k === 'epfEarnings' ? 'EPF-liable earnings' : k === 'apit' ? 'APIT' : k)}><Input inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>)}
+      <PageHeader
+        title="Payroll"
+        description="EPF/ETF percentages come from settings; APIT is entered from the current tax tables. Contractors are paid through Team Payments."
+        actions={can('finance.payroll.manage') && <Button onClick={() => setOpen(true)}>Run payroll</Button>}
+      />
+      {can('finance.payroll.view') ? (
+        <DataTable
+          rows={list.data?.data ?? []}
+          loading={list.isLoading}
+          columns={[
+            { key: 'period', header: 'Period' },
+            { key: 'employeeId', header: 'Employee', cell: (p) => empById(p.employeeId)?.name ?? `#${p.employeeId}` },
+            { key: 'gross', header: 'Gross', align: 'right', cell: (p) => money(p.gross) },
+            { key: 'net', header: 'Net', align: 'right', cell: (p) => money(p.net) },
+            { key: 'status', header: 'Status', cell: (p) => <Badge tone={statusTone(p.status)}>{p.status}</Badge> },
+            {
+              key: 'a',
+              header: '',
+              align: 'right',
+              cell: (p) =>
+                p.status === 'Posted' &&
+                can('finance.payroll.manage') && (
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setPay({
+                        id: p.id,
+                        employeeName: empById(p.employeeId)?.name ?? `#${p.employeeId}`,
+                        period: p.period,
+                        net: p.net,
+                        date: today(),
+                        bankAccount: '',
+                        reference: '',
+                        key: newRequestKey(),
+                      })
+                    }
+                  >
+                    Pay
+                  </Button>
+                ),
+            },
+          ]}
+          empty={<EmptyState title="No payroll yet" />}
+        />
+      ) : (
+        <Card title="My payslips">
+          {!mine.data?.data.length ? (
+            <EmptyState title="No payslips" />
+          ) : (
+            mine.data.data.map((p) => (
+              <p key={p.id} className="text-sm">
+                {p.period}: net {money(p.net)} ({p.status})
+              </p>
+            ))
+          )}
+        </Card>
+      )}
+
+      <Modal
+        open={open}
+        onOpenChange={setOpen}
+        title="Run payroll"
+        wide
+        footer={
+          <Button
+            loading={busy}
+            disabled={!f.employeeId || isContractor || gross <= 0 || net < 0}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await post('/finance/payroll', {
+                  employeeId: f.employeeId,
+                  period: f.period,
+                  date: f.date,
+                  base: f.base || '0',
+                  allowances: f.allowances || '0',
+                  commission: f.commission || '0',
+                  epfEarnings: f.epfEarnings || '0',
+                  apit: f.apit || '0',
+                  deductions: f.deductions || '0',
+                  requestKey: key,
+                });
+                toast.success('Payroll posted');
+                setKey(newRequestKey());
+                setF({ employeeId: null, period: today().slice(0, 7), date: today(), base: '', allowances: '0', commission: '0', epfEarnings: '', apit: '0', deductions: '0' });
+                setOpen(false);
+                list.refetch();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Post payroll
+          </Button>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Employee" required>
+              <SearchableSelect
+                placeholder="Select employee…"
+                searchPlaceholder="Search employee…"
+                value={f.employeeId ? String(f.employeeId) : ''}
+                onChange={(v) => setF({ ...f, employeeId: v ? Number(v) : null })}
+                loading={emps.isLoading}
+                options={(emps.data?.data ?? []).map((e) => ({
+                  value: String(e.id),
+                  label: e.name,
+                  hint: titleCase(e.employmentType),
+                }))}
+              />
+            </Field>
+            <Field label="Period (YYYY-MM)" required>
+              <Input type="month" value={f.period} onChange={(e) => setF({ ...f, period: e.target.value })} />
+            </Field>
+            <Field label="Posting date" required>
+              <Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />
+            </Field>
+            {(['base', 'allowances', 'commission', 'epfEarnings', 'apit', 'deductions'] as const).map((k) => (
+              <Field key={k} label={titleCase(k === 'epfEarnings' ? 'EPF-liable earnings' : k === 'apit' ? 'APIT' : k)} required={k === 'base'}>
+                <Input inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} placeholder="0.00" />
+              </Field>
+            ))}
+          </div>
+
+          {isContractor && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-sm">
+              <span>
+                <strong>{selectedEmp?.name}</strong> is set as <strong>{titleCase(selectedEmp?.employmentType ?? '')}</strong>. Contractors and freelancers are paid under Team Payments (or update their Employment Type in Employees).
+              </span>
+              <Button size="sm" variant="outline" onClick={() => { setOpen(false); nav('/finance/team-payments'); }}>
+                Open Team Payments →
+              </Button>
+            </div>
+          )}
+
+          {gross > 0 && !isContractor && (
+            <div className="grid gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs sm:grid-cols-4">
+              <div><span className="text-subtle">Gross</span><p className="font-semibold tabular">{money(gross)}</p></div>
+              <div><span className="text-subtle">EPF (Emp 8% / Er 12%)</span><p className="font-semibold tabular">{money(epfEmp)} / {money(epfEr)}</p></div>
+              <div><span className="text-subtle">ETF (Er 3%)</span><p className="font-semibold tabular">{money(etfEr)}</p></div>
+              <div><span className="text-subtle">Estimated Net Pay</span><p className={`text-sm font-semibold tabular ${net < 0 ? 'text-danger' : 'text-success'}`}>{money(net)}</p></div>
+            </div>
+          )}
         </div>
       </Modal>
-      <Modal open={!!pay} onOpenChange={(o) => !o && setPay(null)} title="Pay salary" footer={<Button onClick={async () => { try { await post(`/finance/payroll/${pay.id}/pay`, { date: pay.date, bankAccount: pay.bankAccount, reference: pay.reference, requestKey: pay.key }); toast.success('Salary payment recorded'); setPay(null); list.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Record</Button>}>
-        {pay && <div className="grid gap-3 sm:grid-cols-2"><Field label="Date"><Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} /></Field><Field label="Bank"><AccountSelect bank value={pay.bankAccount} onChange={(v) => setPay({ ...pay, bankAccount: v })} /></Field><div className="sm:col-span-2"><Field label="Reference"><Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} /></Field></div></div>}
+
+      <Modal
+        open={!!pay}
+        onOpenChange={(o) => !o && setPay(null)}
+        title="Pay salary"
+        description={pay ? `${pay.employeeName} · ${pay.period} · Net ${money(pay.net)}` : undefined}
+        footer={
+          <Button
+            loading={busy}
+            disabled={!pay?.bankAccount}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await post(`/finance/payroll/${pay.id}/pay`, { date: pay.date, bankAccount: pay.bankAccount, reference: pay.reference || undefined, requestKey: pay.key });
+                toast.success('Salary payment recorded');
+                setPay(null);
+                list.refetch();
+              } catch (e) {
+                toast.error((e as Error).message);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Record payment
+          </Button>
+        }
+      >
+        {pay && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Date" required>
+              <Input type="date" value={pay.date} onChange={(e) => setPay({ ...pay, date: e.target.value })} />
+            </Field>
+            <Field label="Bank" required>
+              <AccountSelect bank value={pay.bankAccount} onChange={(v) => setPay({ ...pay, bankAccount: v })} />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Reference">
+                <Input value={pay.reference} onChange={(e) => setPay({ ...pay, reference: e.target.value })} placeholder="Bank transfer reference / slip no." />
+              </Field>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );
