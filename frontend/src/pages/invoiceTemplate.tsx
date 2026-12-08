@@ -17,7 +17,7 @@ import {
   fillTemplateText, isBelowTable, itemsColumns, itemsHeaderHeight, itemsRowMinHeight, totalsRows, totalsRowHeight, ITEMS_CELL_PAD, TEMPLATE_FONTS,
 } from '@dulan/domain';
 import { api, get, post, put, del } from '@/lib/api';
-import { Button, ErrorState, Skeleton } from '@/components/ui';
+import { Button, ErrorState, Skeleton, Select } from '@/components/ui';
 import { cn } from '@/lib/utils';
 
 /* ------------------------------------------------------------------ helpers */
@@ -437,10 +437,10 @@ function Editor({ initial, isDefault, defaults, ctx, invoices, invoiceId, setInv
         <ToolBtn onClick={() => setRaw((v) => !v)} active={raw} title="Show field names instead of data"><Braces className="h-4 w-4" /><span className="hidden xl:inline">Fields</span></ToolBtn>
         <span className="mx-1 h-5 w-px bg-border" />
         <label className="flex items-center gap-1.5 text-xs text-subtle"><Eye className="h-4 w-4" aria-hidden /><span className="hidden lg:inline">Preview with</span>
-          <select className={cn(inputCls, 'w-48')} value={invoiceId ?? ''} onChange={(e) => setInvoiceId(e.target.value ? Number(e.target.value) : null)} aria-label="Preview data">
+          <Select className={cn(inputCls, 'w-48')} value={invoiceId ?? ''} onChange={(e) => setInvoiceId(e.target.value ? Number(e.target.value) : null)} aria-label="Preview data">
             <option value="">Sample invoice</option>
             {invoices.map((i) => <option key={i.id} value={i.id}>{i.number} · {i.client} ({i.items} items)</option>)}
-          </select>
+          </Select>
         </label>
         <div className="ml-auto flex items-center gap-1.5">
           {dirty ? <span className="hidden items-center gap-1.5 text-xs text-warning sm:flex"><span className="h-1.5 w-1.5 rounded-full bg-warning" />Unsaved changes</span> : <span className="hidden text-xs text-subtle sm:inline">{usingDefault ? 'Using the default template' : 'All changes saved'}</span>}
@@ -543,7 +543,7 @@ function Editor({ initial, isDefault, defaults, ctx, invoices, invoiceId, setInv
           {!sel ? (
             <>
               <PanelTitle>Page</PanelTitle>
-              <Row label="Font"><select className={inputCls} value={t.font} onChange={(e) => hist.set((tt) => ({ ...tt, font: e.target.value as InvoiceTemplate['font'] }))}>{TEMPLATE_FONTS.map((f) => <option key={f}>{f}</option>)}</select></Row>
+              <Row label="Font"><Select className={inputCls} value={t.font} onChange={(e) => hist.set((tt) => ({ ...tt, font: e.target.value as InvoiceTemplate['font'] }))}>{TEMPLATE_FONTS.map((f) => <option key={f}>{f}</option>)}</Select></Row>
               <Row label="Brand colour">
                 <ColorInput value={t.accent} onChange={(v) => v && hist.set((tt) => {
                   // Recolour everything that used the old brand colour.
@@ -635,7 +635,7 @@ function Props({ b, items, updateSel, onUpload, onDelete, onDuplicate, onReorder
           {b.fileId && <Button size="sm" variant="ghost" onClick={() => updateSel({ fileId: null })}>Remove</Button>}
         </div>
         <p className="mb-2 text-[11px] text-subtle">PNG or JPEG, up to 5 MB. A transparent PNG works best for logos.</p>
-        <Row label="Fit"><select className={inputCls} value={b.fit} onChange={(e) => updateSel({ fit: e.target.value })}><option value="contain">Fit inside (keep whole image)</option><option value="cover">Fill box (crop edges)</option></select></Row>
+        <Row label="Fit"><Select className={inputCls} value={b.fit} onChange={(e) => updateSel({ fit: e.target.value })}><option value="contain">Fit inside (keep whole image)</option><option value="cover">Fill box (crop edges)</option></Select></Row>
       </>)}
 
       {b.type === 'rect' && (<>
@@ -650,7 +650,7 @@ function Props({ b, items, updateSel, onUpload, onDelete, onDuplicate, onReorder
         <PanelTitle>Line</PanelTitle>
         <Row label="Colour"><ColorInput value={b.color} onChange={(v) => v && updateSel({ color: v }, 'color')} /></Row>
         <Row label="Thickness"><Num value={b.thickness} min={0.25} max={20} step={0.25} onChange={(v) => updateSel({ thickness: v }, 'th')} /></Row>
-        <Row label="Direction"><select className={inputCls} value={b.w >= b.h ? 'h' : 'v'} onChange={(e) => updateSel(e.target.value === 'h' ? { w: Math.max(b.w, b.h), h: 4 } : { h: Math.max(b.w, b.h), w: 4 })}><option value="h">Horizontal</option><option value="v">Vertical</option></select></Row>
+        <Row label="Direction"><Select className={inputCls} value={b.w >= b.h ? 'h' : 'v'} onChange={(e) => updateSel(e.target.value === 'h' ? { w: Math.max(b.w, b.h), h: 4 } : { h: Math.max(b.w, b.h), w: 4 })}><option value="h">Horizontal</option><option value="v">Vertical</option></Select></Row>
       </>)}
 
       {b.type === 'items' && (<>

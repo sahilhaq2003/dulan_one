@@ -92,6 +92,28 @@ const REF_PREFIX: Record<string, [string, string]> = {
   projects: ['project', REFERENCE_PREFIXES.project], tasks: ['task', REFERENCE_PREFIXES.task], quotations: ['quotation', REFERENCE_PREFIXES.quotation],
 };
 
+/**
+ * Next employee ID in the company format DP-EMP-0001 (no year). The counter row
+ * is locked for the transaction; on first use it starts after the highest
+ * existing DP-EMP number so imported employees are never duplicated.
+ */
+export async function nextEmployeeNo(tx: Prisma.TransactionClient): Promise<string> {
+  const name = 'employee-no';
+  const rows = await tx.$queryRaw<{ nextValue: number }[]>`SELECT nextValue FROM number_sequences WHERE name = ${name} FOR UPDATE`;
+  let value: number;
+  if (rows.length) value = Number(rows[0]!.nextValue);
+  else {
+    const max = await tx.$queryRaw<{ m: number | bigint | null }[]>`SELECT MAX(CAST(SUBSTRING(employeeNo, 8) AS UNSIGNED)) AS m FROM employees WHERE employeeNo LIKE 'DP-EMP-%'`;
+    value = Number(max[0]?.m ?? 0) + 1;
+    await tx.numberSequence.create({ data: { name, nextValue: value } });
+  }
+  const format = (n: number) => `DP-EMP-${String(n).padStart(4, '0')}`;
+  // Skip any number already taken (e.g. typed by hand before auto-numbering).
+  while (await tx.employee.findUnique({ where: { employeeNo: format(value) }, select: { id: true } })) value++;
+  await tx.numberSequence.update({ where: { name }, data: { nextValue: value + 1 } });
+  return format(value);
+}
+
 /** Side effects after generic creates (kept small; domain workflows have their own endpoints). */
 const AFTER_CREATE: Record<string, (tx: any, row: Record<string, any>, u: AuthUser) => Promise<void>> = {
   meetings: async (tx, row) => { await enqueueJob(tx, 'calendar.sync', { meetingId: row.id }, { uniqueKey: `calendar:${row.id}` }); },
@@ -144,6 +166,7 @@ resourcesRouter.post('/r/:resource', route(async (req, res) => {
   if (def.stampUser && data[def.stampUser] == null) data[def.stampUser] = u.id;
   if (u.kind === 'CLIENT') throw forbidden();
   const created = await prisma.$transaction(async (tx) => {
+    if (def.key === 'employees') data.employeeNo = await nextEmployeeNo(tx);
     if (REF_PREFIX[def.key] && def.fields.some((f) => f.name === 'referenceNo')) {
       const [kind, prefix] = REF_PREFIX[def.key];
       data.referenceNo = await nextNumber(tx, kind, prefix);

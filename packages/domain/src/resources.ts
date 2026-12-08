@@ -413,7 +413,7 @@ export const RESOURCES: ResourceDef[] = [
     permissions: { view: 'employees.view', create: 'employees.manage', edit: 'employees.manage', delete: 'employees.manage' }, search: ['name', 'employeeNo', 'email'], softDelete: 'archived', defaultSort: { field: 'name', dir: 'asc' },
     scope: { owner: ['userId'], department: 'departmentId' },
     fields: [
-      f('employeeNo', 'Employee ID', 'text', { required: true, list: true }), f('name', 'Name', 'text', { required: true, list: true }), ref('userId', 'System user', 'users'),
+      f('employeeNo', 'Employee ID', 'text', { list: true, readOnly: true, editOnly: true, help: 'Generated automatically (DP-EMP-0001, DP-EMP-0002, …).' }), f('name', 'Name', 'text', { required: true, list: true }), ref('userId', 'System user', 'users'),
       f('email', 'Email', 'email', { list: true }), f('phone', 'Phone', 'phone'), f('designation', 'Designation', 'text', { list: true }),
       f('employmentType', 'Employment type', 'select', { options: EMPLOYMENT, list: true, filter: true, required: true }), ref('departmentId', 'Department', 'departments', { list: true, filter: true }),
       ref('reportsToId', 'Reporting manager', 'employees'), f('startDate', 'Start date', 'date'), f('probationEnd', 'Probation ends', 'date'), f('endDate', 'End date', 'date'),

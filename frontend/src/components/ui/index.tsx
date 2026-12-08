@@ -2,7 +2,7 @@
  * Accessible UI primitives (Radix-based where behaviour matters: dialogs,
  * menus, tabs). Kept in one module so the design system stays consistent.
  */
-import { forwardRef, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, useMemo, useState } from 'react';
+import { Children, Fragment, forwardRef, isValidElement, ReactElement, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Menu from '@radix-ui/react-dropdown-menu';
@@ -33,7 +33,114 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
 Input.displayName = 'Input';
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement>>(({ className, ...p }, ref) => <textarea ref={ref} className={cn(field, 'min-h-[84px]', className)} {...p} />);
 Textarea.displayName = 'Textarea';
-export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(({ className, ...p }, ref) => <select ref={ref} className={cn(field, 'h-9 pr-8', className)} {...p} />);
+interface OptionData { value: string; label: ReactNode; text: string; disabled?: boolean }
+const textOf = (n: ReactNode): string => (n == null || typeof n === 'boolean' ? '' : typeof n === 'string' || typeof n === 'number' ? String(n) : Array.isArray(n) ? n.map(textOf).join('') : isValidElement(n) ? textOf((n.props as { children?: ReactNode }).children) : '');
+function readOptions(children: ReactNode, out: OptionData[] = []): OptionData[] {
+  Children.forEach(children, (c) => {
+    if (!isValidElement(c)) return;
+    const el = c as ReactElement<{ value?: string | number; children?: ReactNode; disabled?: boolean }>;
+    if (el.type === Fragment) { readOptions(el.props.children, out); return; }
+    if (el.type === 'option') {
+      const text = textOf(el.props.children);
+      out.push({ value: el.props.value !== undefined ? String(el.props.value) : text, label: el.props.children, text, disabled: el.props.disabled });
+    }
+  });
+  return out;
+}
+
+/**
+ * Styled dropdown that is a drop-in replacement for <select>: same props and
+ * <option> children, and onChange still receives an event with
+ * e.target.value. A visually hidden native <select> keeps the real value, so
+ * react-hook-form's register(), form submission and validation work unchanged.
+ * Keyboard: ↑ ↓ Home End to move, Enter/Space to choose, Esc to close, type to jump.
+ */
+export const Select = forwardRef<HTMLSelectElement, SelectHTMLAttributes<HTMLSelectElement>>(({ className, children, value, defaultValue, id, disabled, 'aria-label': ariaLabel, title, ...rest }, ref) => {
+  const native = useRef<HTMLSelectElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const options = useMemo(() => readOptions(children), [children]);
+  const controlled = value !== undefined;
+  const [inner, setInner] = useState(String(defaultValue ?? ''));
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [query, setQuery] = useState('');
+  const typed = useRef({ text: '', at: 0 });
+  // Uncontrolled (e.g. register()): read what the native select holds after each render.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally every render; guarded so it cannot loop
+  useLayoutEffect(() => { if (!controlled && native.current && native.current.value !== inner) setInner(native.current.value); });
+  const current = controlled ? String(value ?? '') : inner;
+  const selected = options.find((o) => o.value === current);
+  const searchable = options.length > 10;
+  const shown = useMemo(() => { const q = query.trim().toLowerCase(); return q ? options.filter((o) => o.text.toLowerCase().includes(q)) : options; }, [options, query]);
+  useEffect(() => { if (open) { setActive(Math.max(0, shown.findIndex((o) => o.value === current))); } else setQuery(''); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open && active >= 0) listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' }); }, [active, open]);
+
+  function choose(v: string) {
+    const el = native.current;
+    setOpen(false);
+    if (!el || v === current) return;
+    el.value = v;
+    if (!controlled) setInner(v);
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  const move = (from: number, dir: 1 | -1) => { for (let i = 1; i <= shown.length; i++) { const n = (from + dir * i + shown.length) % shown.length; if (!shown[n]!.disabled) return n; } return from; };
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); if (!open) setOpen(true); else setActive((a) => move(a, 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); if (!open) setOpen(true); else setActive((a) => move(a, -1)); }
+    else if (e.key === 'Home' && open) { e.preventDefault(); setActive(move(-1, 1)); }
+    else if (e.key === 'End' && open) { e.preventDefault(); setActive(move(shown.length, -1)); }
+    else if ((e.key === 'Enter' || (e.key === ' ' && !searchable)) && open) { e.preventDefault(); const o = shown[active]; if (o && !o.disabled) choose(o.value); }
+    else if (!searchable && e.key.length === 1 && !e.ctrlKey && !e.metaKey) {
+      const now = Date.now();
+      typed.current = { text: (now - typed.current.at < 700 ? typed.current.text : '') + e.key.toLowerCase(), at: now };
+      const i = shown.findIndex((o) => !o.disabled && o.text.toLowerCase().startsWith(typed.current.text));
+      if (i >= 0) { if (open) setActive(i); else choose(shown[i]!.value); }
+    }
+  }
+  const setRefs = (el: HTMLSelectElement | null) => { native.current = el; if (typeof ref === 'function') ref(el); else if (ref) ref.current = el; };
+  const placeholderish = !selected || selected.value === '';
+  return (
+    <>
+      <select ref={setRefs} {...(controlled ? { value } : { defaultValue })} disabled={disabled} tabIndex={-1} aria-hidden className="sr-only" {...rest}>{children}</select>
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button
+            id={id} type="button" disabled={disabled} aria-label={ariaLabel} title={title ?? (selected ? selected.text : undefined)} aria-haspopup="listbox" aria-expanded={open} onKeyDown={onKey}
+            className={cn(field, 'group flex h-9 items-center justify-between gap-2 text-left transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:hover:border-border', open && 'border-primary ring-2 ring-primary/20', className)}
+          >
+            <span className={cn('min-w-0 flex-1 truncate', placeholderish && 'text-subtle')}>{selected ? selected.label : (options[0]?.label ?? 'Select…')}</span>
+            <ChevronDown className={cn('h-4 w-4 shrink-0 text-subtle transition-transform duration-200 group-hover:text-fg', open && 'rotate-180 text-primary')} aria-hidden />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content align="start" sideOffset={4} collisionPadding={8} onKeyDown={onKey} onOpenAutoFocus={(e) => { if (!searchable) { e.preventDefault(); listRef.current?.focus(); } }}
+            className="animate-dropdown-in z-[60] w-[var(--radix-popover-trigger-width)] min-w-[11rem] max-w-[calc(100vw-1rem)] overflow-hidden rounded-lg border border-border bg-surface shadow-xl ring-1 ring-black/5 dark:ring-white/5">
+            {searchable && (
+              <div className="relative border-b border-border p-1.5">
+                <Search className="pointer-events-none absolute left-4 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" aria-hidden />
+                <input autoFocus value={query} onChange={(e) => { setQuery(e.target.value); setActive(0); }} placeholder="Search…" aria-label="Search options" className="h-8 w-full rounded-md border border-border bg-bg pl-8 pr-2.5 text-xs text-fg placeholder:text-subtle focus:border-primary focus:outline-none" />
+              </div>
+            )}
+            <div ref={listRef} role="listbox" tabIndex={-1} aria-label={ariaLabel} className="max-h-64 overflow-y-auto p-1 outline-none">
+              {!shown.length ? <div className="py-4 text-center text-xs text-subtle">No matches found</div> : shown.map((o, i) => {
+                const isSel = o.value === current;
+                return (
+                  <div key={`${o.value}-${i}`} data-index={i} role="option" aria-selected={isSel} aria-disabled={o.disabled || undefined}
+                    onMouseEnter={() => !o.disabled && setActive(i)} onClick={() => !o.disabled && choose(o.value)}
+                    className={cn('flex cursor-pointer select-none items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm transition-colors duration-100 sm:py-1.5',
+                      i === active && !o.disabled && 'bg-muted', isSel && 'font-medium text-primary', o.value === '' && !isSel && 'text-subtle', o.disabled && 'cursor-not-allowed opacity-40')}>
+                    <span className="min-w-0 flex-1 truncate">{o.label}</span>
+                    {isSel && <Check className="h-4 w-4 shrink-0" aria-hidden />}
+                  </div>
+                );
+              })}
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </>
+  );
+});
 Select.displayName = 'Select';
 
 export interface SelectOption { value: string; label: string; hint?: string }
@@ -74,7 +181,7 @@ export function SearchableSelect({
           id={id}
           type="button"
           disabled={disabled}
-          className={cn(field, 'flex h-9 items-center justify-between gap-2 text-left', !selected && 'text-subtle', className)}
+          className={cn(field, 'group flex h-9 items-center justify-between gap-2 text-left transition-colors hover:border-primary/50 disabled:cursor-not-allowed', open && 'border-primary ring-2 ring-primary/20', !selected && 'text-subtle', className)}
         >
           <span className="truncate">{selected ? selected.label : placeholder}</span>
           <span className="flex shrink-0 items-center gap-1">
@@ -97,7 +204,8 @@ export function SearchableSelect({
         <Popover.Content
           align="start"
           sideOffset={4}
-          className="animate-dropdown-in z-[60] w-[var(--radix-popover-trigger-width)] min-w-[220px] rounded-lg border border-border bg-surface p-1.5 shadow-xl"
+          collisionPadding={8}
+          className="animate-dropdown-in z-[60] w-[var(--radix-popover-trigger-width)] min-w-[220px] max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-surface p-1.5 shadow-xl ring-1 ring-black/5 dark:ring-white/5"
         >
           <div className="relative mb-1.5">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-subtle" />
@@ -126,7 +234,7 @@ export function SearchableSelect({
                     type="button"
                     onClick={() => { onChange(o.value); setOpen(false); handleSearch(''); }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-muted',
+                      'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted sm:py-1.5',
                       active && 'bg-primary/10 font-medium text-primary',
                     )}
                   >
@@ -262,9 +370,9 @@ export function DropdownMenu({ trigger, items, align = 'end' }: { trigger: React
     <Menu.Root>
       <Menu.Trigger asChild>{trigger}</Menu.Trigger>
       <Menu.Portal>
-        <Menu.Content align={align} sideOffset={6} className="animate-dropdown-in z-50 min-w-[180px] rounded-md border border-border bg-surface p-1 shadow-lg">
+        <Menu.Content align={align} sideOffset={6} collisionPadding={8} className="animate-dropdown-in z-50 min-w-[180px] max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-surface p-1 shadow-xl ring-1 ring-black/5 dark:ring-white/5">
           {items.map((it, i) => it === 'sep' ? <Menu.Separator key={i} className="my-1 h-px bg-border" /> : (
-            <Menu.Item key={i} onSelect={it.onSelect} className={cn('flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm outline-none transition-colors duration-100 data-[highlighted]:bg-muted', it.danger && 'text-danger')}>{it.icon}{it.label}</Menu.Item>
+            <Menu.Item key={i} onSelect={it.onSelect} className={cn('flex cursor-pointer select-none items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none transition-colors duration-100 data-[highlighted]:bg-muted sm:py-1.5 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:text-subtle', it.danger && 'text-danger data-[highlighted]:bg-danger/10 [&>svg]:text-danger')}>{it.icon}{it.label}</Menu.Item>
           ))}
         </Menu.Content>
       </Menu.Portal>
