@@ -123,7 +123,7 @@ export function AppShell() {
   );
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-full overflow-hidden">
       <aside className={cn('hidden shrink-0 bg-navy transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:block', collapsed ? 'w-16' : 'w-64')}>{sidebar}</aside>
       {mobileOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
@@ -131,7 +131,7 @@ export function AppShell() {
           <aside className="animate-slide-in-left relative h-full w-72 bg-navy shadow-2xl">{sidebar}</aside>
         </div>
       )}
-      <div className="relative flex min-w-0 flex-1 flex-col">
+      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Subtle top navigation progress shimmer on route transitions */}
         <div
           key={`progress-${loc.pathname}`}
