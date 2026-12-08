@@ -5,6 +5,7 @@
  * end as DEAD after maxAttempts. A scheduler enqueues periodic sweeps with
  * time-bucketed unique keys so each sweep runs once per period.
  */
+import { campaignSweep } from '../modules/campaigns/service.js';
 import os from 'node:os';
 import { retryDelayMs, canPublish, localDate, addDays } from '@dulan/domain';
 import { prisma, logger, Prisma, dateOnly, ymd } from '../lib/core.js';
@@ -157,7 +158,9 @@ const handlers: Record<string, Handler> = {
       const spent = c.metrics.reduce((a, m) => a + Number(m.spend), 0);
       if (Number(c.allocated) > 0 && spent / Number(c.allocated) >= 0.85) await notify({ userIds: await usersWithPermission('social.ads.manage'), type: 'budget.warning', title: `Ad budget ${spent > Number(c.allocated) ? 'exceeded' : 'at 85%'}: ${c.name}`, body: `Spent LKR ${spent.toFixed(2)} of ${c.allocated}.`, entityType: 'ad_campaign', entityId: c.id, dedupeKey: `budget-${c.id}-${today}` });
     }
-    await audit(prisma, null, 'jobs.daily_sweep', 'system', today, { dueSoon: dueSoon.length, overdue: overdue.length, invoices: invoices.length, renewals: renewals.length });
+    // Campaigns: trial statuses and milestones, overdue lead outreach, overdue training.
+    const campaigns = await campaignSweep();
+    await audit(prisma, null, 'jobs.daily_sweep', 'system', today, { dueSoon: dueSoon.length, overdue: overdue.length, invoices: invoices.length, renewals: renewals.length, campaigns });
   },
 };
 

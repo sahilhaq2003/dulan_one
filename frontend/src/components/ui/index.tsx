@@ -157,7 +157,8 @@ export function Field({ label, error, help, children, required, htmlFor }: { lab
 }
 
 export const Card = ({ className, children, title, actions, description }: { className?: string; children: ReactNode; title?: ReactNode; actions?: ReactNode; description?: ReactNode }) => (
-  <section className={cn('rounded-lg border border-border bg-surface transition-shadow duration-200 hover:shadow-sm', className)}>
+  // min-w-0: inside grids/flex rows a card must shrink to its track; otherwise charts (Recharts measures its parent) push the page wider than a phone screen.
+  <section className={cn('min-w-0 rounded-lg border border-border bg-surface transition-shadow duration-200 hover:shadow-sm', className)}>
     {(title || actions) && <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3"><div className="min-w-0"><h2 className="text-sm font-semibold">{title}</h2>{description && <p className="mt-0.5 text-xs text-subtle">{description}</p>}</div>{actions}</header>}
     <div className="p-4">{children}</div>
   </section>

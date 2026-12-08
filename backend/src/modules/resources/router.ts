@@ -176,6 +176,9 @@ resourcesRouter.patch('/r/:resource/:id', route(async (req, res) => {
       }
       throw notFound();
     }
+    // Versioned records: a changed message body or package price is a new version (agreed terms keep the old snapshot).
+    if (def.key === 'message-templates' && data.body !== undefined && data.body !== before.body) data.version = (before.version ?? 1) + 1;
+    if (def.key === 'packages' && data.price !== undefined && String(data.price) !== String(before.price)) data.priceVersion = new Date().toISOString().slice(0, 10);
     const row = await t.update({ where: { [idField]: id }, data });
     // Sensitive resources are audited without values.
     const details = def.model === 'employeePrivate' ? { fields: Object.keys(data) } : diff(before, data);

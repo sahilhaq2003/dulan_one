@@ -11,3 +11,5 @@ export * from './sales.js';
 export * from './resources.js';
 export * from './catalog.js';
 export * from './invoiceTemplate.js';
+export * from './campaigns.js';
+export * from './training.js';

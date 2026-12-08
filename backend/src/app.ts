@@ -26,6 +26,8 @@ import { commsRouter } from './modules/comms/router.js';
 import { adminRouter } from './modules/admin/router.js';
 import { portalRouter } from './modules/portal/router.js';
 import { publicRouter, googleState } from './modules/public/router.js';
+import { campaignsRouter } from './modules/campaigns/router.js';
+import { trainingRouter } from './modules/training/router.js';
 
 export function createApp() {
   const app = express();
@@ -73,7 +75,7 @@ export function createApp() {
   app.use('/api', resourcesRouter);
   app.use('/api/approvals', approvalsRouter);
   app.use('/api/files', filesRouter);
-  app.use('/api', projectsRouter, timeRouter, socialRouter, financeRouter, crmRouter, dashboardRouter, reportsRouter, commsRouter, adminRouter, portalRouter);
+  app.use('/api', projectsRouter, timeRouter, socialRouter, financeRouter, crmRouter, campaignsRouter, trainingRouter, dashboardRouter, reportsRouter, commsRouter, adminRouter, portalRouter);
 
   /** Connect a social account token (encrypted at rest, never returned). */
   app.put('/api/social/accounts/:id/token', requirePermission('admin.integrations'), route(async (req, res) => {

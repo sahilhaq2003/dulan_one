@@ -2,7 +2,7 @@
 import {
   LayoutDashboard, UserCircle, Bell, CheckSquare, Target, KanbanSquare, Building2, FileText, FileSignature, FolderKanban, LayoutTemplate, ListTodo, Flag, CalendarDays, BarChart3,
   Megaphone, Users2, CalendarRange, Search, Rocket, Palette, ThumbsUp, BellRing, Wallet, LineChart, Timer, ClipboardList, Gauge, Fingerprint, CalendarClock, PieChart,
-  Landmark, Receipt, CreditCard, Banknote, ScrollText, HandCoins, Briefcase, Network, Package, Boxes, FolderOpen, MessageSquare, UserCog, ShieldCheck, Workflow, Plug, History, Settings, LucideIcon,
+  Landmark, Receipt, GraduationCap, CreditCard, Banknote, ScrollText, HandCoins, Briefcase, Network, Package, Boxes, FolderOpen, MessageSquare, UserCog, ShieldCheck, Workflow, Plug, History, Settings, LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem { label: string; to: string; icon: LucideIcon; permission?: string | string[] }
@@ -14,13 +14,16 @@ export const NAVIGATION: NavGroup[] = [
     { label: 'My Workspace', to: '/me', icon: UserCircle, permission: 'time.track' },
     { label: 'Notifications', to: '/notifications', icon: Bell },
     { label: 'Approval Centre', to: '/approvals', icon: CheckSquare, permission: 'approvals.view' },
+    { label: 'Sales Training', to: '/training', icon: GraduationCap, permission: ['training.view', 'training.manage'] },
   ] },
   { label: 'Sales and Clients', items: [
+    { label: 'Campaigns', to: '/campaigns', icon: Rocket, permission: 'campaigns.view' },
     { label: 'Leads', to: '/r/leads', icon: Target, permission: 'leads.view' },
     { label: 'Sales Pipeline', to: '/sales/pipeline', icon: KanbanSquare, permission: 'sales.pipeline.view' },
     { label: 'Clients', to: '/r/clients', icon: Building2, permission: 'clients.view' },
     { label: 'Quotations', to: '/r/quotations', icon: FileText, permission: 'quotations.manage' },
     { label: 'Proposals', to: '/r/proposals', icon: FileSignature, permission: 'proposals.manage' },
+    { label: 'Message Templates', to: '/r/message-templates', icon: MessageSquare, permission: 'campaigns.manage' },
     { label: 'Meetings', to: '/r/meetings', icon: CalendarDays, permission: 'clients.view' },
   ] },
   { label: 'Projects', items: [
@@ -35,7 +38,7 @@ export const NAVIGATION: NavGroup[] = [
     { label: 'Client Accounts', to: '/r/social-profiles', icon: Users2, permission: 'social.view' },
     { label: 'Monthly Plans', to: '/r/marketing-plans', icon: CalendarRange, permission: 'social.view' },
     { label: 'Research', to: '/r/research', icon: Search, permission: 'social.view' },
-    { label: 'Campaigns', to: '/r/campaigns', icon: Rocket, permission: 'social.view' },
+    { label: 'Client Campaigns', to: '/r/campaigns', icon: Megaphone, permission: 'social.view' },
     { label: 'Content Calendar', to: '/social/calendar', icon: CalendarDays, permission: 'social.view' },
     { label: 'Creative Studio', to: '/r/content-items', icon: Palette, permission: 'social.view' },
     { label: 'Content Approvals', to: '/approvals?type=social_post', icon: ThumbsUp, permission: 'social.content.approve' },

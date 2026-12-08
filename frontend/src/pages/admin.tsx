@@ -164,7 +164,7 @@ function GeneralSettings() {
     <div className="space-y-4">
       <div className="flex justify-end"><Button disabled={!Object.keys(edits).length} onClick={async () => { try { await put('/admin/settings', { settings: Object.entries(edits).map(([key, value]) => ({ key, value })) }); toast.success('Settings saved'); setEdits({}); q.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save changes</Button></div>
       <Card><div className="grid gap-3 sm:grid-cols-2">{keys.map((k) => <Field key={k} label={k} help={SETTING_HELP[k]}><Input value={edits[k] ?? current[k] ?? ''} onChange={(e) => setEdits({ ...edits, [k]: e.target.value })} /></Field>)}</div></Card>
-      <Card title="Migrated legacy settings (read-only reference)"><dl className="grid gap-1 text-xs sm:grid-cols-2">{q.data.legacy.map((s) => <div key={s.key} className="flex gap-2"><dt className="text-subtle">{s.key}</dt><dd className="truncate">{s.value}</dd></div>)}</dl></Card>
+      <Card title="Migrated legacy settings (read-only reference)"><dl className="grid gap-1 text-xs sm:grid-cols-2">{q.data.legacy.map((s) => <div key={s.key} className="flex min-w-0 gap-2"><dt className="shrink-0 text-subtle">{s.key}</dt><dd className="min-w-0 truncate">{s.value}</dd></div>)}</dl></Card>
     </div>
   );
 }

@@ -1,9 +1,9 @@
-import { Suspense, useEffect, useState, useRef } from 'react';
+import { Suspense, lazy, useEffect, useState, useRef } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { toast } from 'sonner';
-import { Bell, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
+import { Bell, ExternalLink, MessageSquare, X, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
 import { NAVIGATION, PORTAL_NAVIGATION, allowed } from '@/routes/navigation';
 import { useAuth } from '@/lib/auth';
 import { get, post, put, getToken, onTokenChange, API_ORIGIN } from '@/lib/api';
@@ -11,6 +11,8 @@ import { cn, fmtDateTime, duration } from '@/lib/utils';
 import { Button, DropdownMenu, Input, Skeleton } from '@/components/ui';
 
 type Theme = 'light' | 'dark' | 'system';
+// Chat code loads only when the panel is first opened.
+const ChatWorkspace = lazy(async () => ({ default: (await import('@/pages/company')).ChatWorkspace }));
 function applyTheme(t: Theme) {
   const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark', dark);
@@ -26,6 +28,15 @@ export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(((): Theme => { try { return (localStorage.getItem('theme') as Theme) || 'system'; } catch { return 'system'; } })());
   const groups = me?.kind === 'CLIENT' ? PORTAL_NAVIGATION : NAVIGATION;
+  // Internal chat docks on the right of every page (full screen on phones). Open/closed is remembered.
+  const chatAllowed = me?.kind !== 'CLIENT' && can('chat.use');
+  const [chatOpen, setChatOpenState] = useState(() => { try { return localStorage.getItem('chatPanel') === 'open'; } catch { return false; } });
+  const [chatThread, setChatThread] = useState<number | null>(null);
+  const setChatOpen = (o: boolean) => { setChatOpenState(o); try { localStorage.setItem('chatPanel', o ? 'open' : 'closed'); } catch { /* storage unavailable */ } };
+  const onChatPage = loc.pathname === '/chat' || loc.pathname.startsWith('/chat/');
+  const chatThreads = useQuery({ queryKey: ['chat', 'threads'], queryFn: () => get<{ data: { unread: number }[] }>('/chat/threads'), enabled: chatAllowed, refetchInterval: 60_000 });
+  const chatUnread = (chatThreads.data?.data ?? []).reduce((a, t) => a + (t.unread ?? 0), 0);
+  const panelVisible = chatAllowed && chatOpen && !onChatPage;
 
   useEffect(() => { applyTheme(theme); }, [theme]);
   useEffect(() => setMobileOpen(false), [loc.pathname]);
@@ -85,7 +96,17 @@ export function AppShell() {
             <div key={g.label} className="mb-4">
               {!collapsed && <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/40">{g.label}</p>}
               {items.map((i) => {
-                const active = i.to === activeNavTo;
+                const active = i.to === activeNavTo || (i.to === '/chat' && panelVisible);
+                if (i.to === '/chat' && chatAllowed && !onChatPage) {
+                  return (
+                    <button key={i.to} type="button" title={collapsed ? i.label : undefined} aria-pressed={panelVisible} onClick={() => { setChatOpen(!chatOpen); setMobileOpen(false); }} className={cn('group relative flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
+                      {active && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
+                      <i.icon className="h-4 w-4 shrink-0" aria-hidden />
+                      {!collapsed && <span className="truncate">{i.label}</span>}
+                      {chatUnread > 0 && <span className={cn('rounded-full bg-primary px-1.5 text-[10px] leading-4 text-white', collapsed ? 'absolute right-1 top-0.5' : 'ml-auto')}>{chatUnread > 99 ? '99+' : chatUnread}</span>}
+                    </button>
+                  );
+                }
                 return (
                   <NavLink key={i.to} to={i.to} title={collapsed ? i.label : undefined} aria-current={active ? 'page' : undefined} className={cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
                     {active && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
@@ -133,6 +154,7 @@ export function AppShell() {
               ...(can('finance.expenses.submit') ? [{ label: 'Expense / claim', onSelect: () => nav('/finance/expenses?new=1') }] : []),
               ...(can('leave.request') ? [{ label: 'Leave request', onSelect: () => nav('/time/leave?new=1') }] : []),
             ]} />}
+            {chatAllowed && !onChatPage && <Button variant="ghost" size="icon" className={cn('relative', panelVisible && 'bg-muted')} aria-label={`Internal chat${chatUnread ? `, ${chatUnread} unread` : ''}`} aria-pressed={panelVisible} onClick={() => setChatOpen(!chatOpen)}><MessageSquare className="h-4 w-4" />{chatUnread > 0 && <span className="absolute right-1 top-1 min-w-[16px] rounded-full bg-primary px-1 text-[10px] leading-4 text-white">{chatUnread > 99 ? '99+' : chatUnread}</span>}</Button>}
             <DropdownMenu trigger={<Button variant="ghost" size="icon" aria-label="Theme">{theme === 'dark' ? <Moon className="h-4 w-4" /> : theme === 'light' ? <Sun className="h-4 w-4" /> : <Monitor className="h-4 w-4" />}</Button>} items={(['light', 'dark', 'system'] as Theme[]).map((t) => ({ label: t[0].toUpperCase() + t.slice(1), onSelect: () => { setTheme(t); put('/auth/me/preferences', { theme: t }).catch(() => undefined); } }))} />
             <DropdownMenu trigger={<Button variant="ghost" size="icon" aria-label={`Notifications${notifications.data?.unread ? `, ${notifications.data.unread} unread` : ''}`} className="relative"><Bell className="h-4 w-4" />{!!notifications.data?.unread && <span className="absolute right-1 top-1 min-w-[16px] rounded-full bg-danger px-1 text-[10px] leading-4 text-white">{notifications.data.unread > 99 ? '99+' : notifications.data.unread}</span>}</Button>} items={[
               ...(notifications.data?.data ?? []).slice(0, 8).map((n) => ({ label: <span className={cn('block max-w-[280px]', !n.readAt && 'font-medium')}><span className="block truncate">{n.title}</span><span className="block truncate text-xs text-subtle">{fmtDateTime(n.createdAt)} · {n.body}</span></span>, onSelect: () => { post('/notifications/read', { ids: [n.id] }).then(() => qc.invalidateQueries({ queryKey: ['notifications'] })); if (n.link) nav(n.link); } })),
@@ -169,6 +191,24 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+      {panelVisible && (
+        <div className="fixed inset-0 z-40 flex justify-end lg:static lg:inset-auto lg:z-auto lg:flex-none">
+          <div className="animate-fade-in absolute inset-0 bg-navy/40 lg:hidden" onClick={() => setChatOpen(false)} aria-hidden />
+          <aside aria-label="Internal chat" className="animate-slide-in-right relative flex h-full w-full flex-col border-l border-border bg-surface shadow-2xl sm:w-[400px] lg:w-[360px] lg:shadow-none xl:w-[400px]">
+            <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+              <MessageSquare className="h-4 w-4 text-primary" aria-hidden />
+              <p className="flex-1 truncate text-sm font-semibold">Internal chat</p>
+              <Button variant="ghost" size="icon" aria-label="Open chat full page" onClick={() => nav(chatThread ? `/chat/${chatThread}` : '/chat')}><ExternalLink className="h-4 w-4" /></Button>
+              <Button variant="ghost" size="icon" aria-label="Close chat" onClick={() => setChatOpen(false)}><X className="h-4 w-4" /></Button>
+            </div>
+            <div className="min-h-0 flex-1">
+              <Suspense fallback={<div className="space-y-2 p-3"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div>}>
+                <ChatWorkspace compact threadId={chatThread} onSelect={setChatThread} />
+              </Suspense>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

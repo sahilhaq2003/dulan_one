@@ -10,6 +10,7 @@ import {
 import { env } from '../config/env.js';
 import { prisma, logger } from '../lib/core.js';
 import { hashPassword, createPasswordToken } from '../modules/auth/router.js';
+import { seedSales } from './salesSeed.js';
 
 const DEFAULT_SETTINGS: Record<string, string> = {
   'system.timezone': 'Asia/Colombo',
@@ -79,6 +80,7 @@ export async function seed(): Promise<void> {
       } else console.log(`\nFirst administrator created (${admin.email}). Remove SEED_ADMIN_PASSWORD from .env now.\n`);
     }
   }
+  await seedSales();
   logger.info('Seed complete');
 }
 

@@ -2,6 +2,22 @@
 
 All notable changes to Dulan One are recorded here. Versions follow semantic versioning.
 
+## [2.1.0] — 2026-12-08
+
+### Added
+- **Campaigns** (one sidebar entry): campaign list and workspace with overview KPIs, leads, trials, calendar, packages & scripts and settings. Seeded “14-Day Free Digital Marketing Trial” and “Hardware & Tourism Acquisition” (6 Dec 2026 – 28 Feb 2027).
+- Lead intake with duplicate protection (normalised phone/email, business name, Meta lead ID idempotency) and “link to existing record”; inbound/outbound tracks; reassignment with reason.
+- Trial contact sequence: WhatsApp intro → information pack after 1 day → call 2 days after the pack → disqualify only after a logged unanswered call; replies and booked calls pause it. WhatsApp deep links with approved templates.
+- 14-day trial lifecycle: activation gates (signed agreement file, Finance-verified USD 20 ad budget, accounts, assets, team, start date, capacity), trial project and tasks, Day 1/7/12/14/15/decision milestones with evidence and report figures, 4 posts + 2 reels tracker, paid conversion (A/B, invoice must be paid, Finance activates), fallback offer after the deadline, management-approved closure, late-reply reopen. Daily reminders for milestones, overdue outreach and training.
+- Package A (4 tiers) and Package B (5 tiers) in the service catalogue; 11 versioned message templates.
+- **Sales training**: 5-day programme for inbound and outbound reps (company, trial, packages, approved scripts, objections, compliance), day-by-day unlocking, server-scored quizzes, practical task and manager sign-off.
+- Internal chat as a panel on the right side of every page (full screen on phones), with unread badge.
+- New permissions (campaigns.*, trials.*, training.*), topped up once on existing roles.
+
+### Fixed
+- Home dashboard scrolled sideways on phones (chart cards did not shrink).
+- New leads/clients/projects/proposals/tasks could fail with “A record with the same unique value already exists” after the legacy import: reference counters now continue after the imported legacy counters.
+
 ## [2.0.0-rc.1] — 2026-12-07
 
 First release candidate of the rebuilt system. Not yet production-ready — see `KNOWN_LIMITATIONS.md`.

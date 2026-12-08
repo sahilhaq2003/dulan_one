@@ -47,8 +47,12 @@ export async function nextNumber(tx: Tx, kind: keyof typeof import('@dulan/domai
     value = Number(rows[0].nextValue);
     await tx.numberSequence.update({ where: { name }, data: { nextValue: value + 1 } });
   } else {
-    value = start;
-    await tx.numberSequence.create({ data: { name, nextValue: start + 1 } });
+    // The legacy system named its counters "record-<kind>s-<year>" (e.g. record-leads-2026) and the
+    // migration copied them verbatim. Continue after that counter so new numbers never collide
+    // with imported records.
+    const legacy = await tx.$queryRaw<{ nextValue: number }[]>`SELECT nextValue FROM number_sequences WHERE name = ${`record-${kind}s-${year}`} FOR UPDATE`;
+    value = Math.max(start, legacy.length ? Number(legacy[0]!.nextValue) : start);
+    await tx.numberSequence.create({ data: { name, nextValue: value + 1 } });
   }
   return formatReference(prefix, year, value);
 }

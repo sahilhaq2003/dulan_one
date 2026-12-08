@@ -95,7 +95,7 @@ export const RESOURCES: ResourceDef[] = [
       f('billingEmail', 'Billing email', 'email'), f('billingNotes', 'Billing notes', 'textarea'),
       f('budget', 'Budget (LKR)', 'money'), f('requirements', 'Requirements', 'textarea'),
       ref('accountManagerId', 'Account manager', 'users', { list: true, filter: true }),
-      f('status', 'Status', 'select', { options: ['Prospect', 'Active', 'Paused', 'Former'], list: true, filter: true, default: 'Active' }),
+      f('status', 'Status', 'select', { options: ['Prospect', 'Trial', 'Active', 'Paused', 'Former'], list: true, filter: true, default: 'Active', help: 'Trial = 14-day free trial only; not a paying client until paid activation.' }),
       f('notes', 'Notes', 'textarea'),
     ],
   },
@@ -131,6 +131,46 @@ export const RESOURCES: ResourceDef[] = [
       f('nextFollowUpAt', 'Next follow-up', 'datetime', { list: true }), ref('ownerId', 'Sales owner', 'users', { list: true, filter: true }),
       f('lostReason', 'Lost reason', 'textarea'), f('holdUntil', 'Hold until', 'date'), f('notes', 'Notes', 'textarea'),
       ref('clientId', 'Converted client', 'clients', { readOnly: true, editOnly: true }),
+      ref('campaignId', 'Campaign', 'sales-campaigns', { filter: true }), f('salesTrack', 'Sales track', 'select', { options: ['inbound', 'outbound'], filter: true }),
+      f('campaignStatus', 'Campaign status', 'text', { readOnly: true, editOnly: true }), f('metaLeadId', 'Meta lead ID', 'text', { max: 80 }),
+      f('jobTitle', 'Job title', 'text'), f('businessType', 'Business type', 'text'), f('marketingGoal', 'Marketing goal', 'textarea'), f('screeningNotes', 'Screening notes', 'textarea'),
+    ],
+  },
+  {
+    key: 'sales-campaigns', model: 'salesCampaign', label: 'Campaign', plural: 'Campaigns', module: 'sales',
+    permissions: { view: 'campaigns.view', create: 'campaigns.manage', edit: 'campaigns.manage', delete: 'campaigns.manage' },
+    search: ['name', 'code'], defaultSort: { field: 'startDate', dir: 'desc' },
+    fields: [
+      f('code', 'Code', 'text', { required: true, list: true, max: 40, help: 'Short unique code, e.g. HW-TOUR-2026.' }), f('name', 'Campaign name', 'text', { required: true, list: true, max: 190 }),
+      f('kind', 'Type', 'select', { options: ['industry', 'trial'], required: true, list: true, filter: true, default: 'industry', help: '“trial” enables the 14-day free trial workspace (applications, agreements & payments, delivery, renewals, closure).' }),
+      f('status', 'Status', 'select', { options: ['Draft', 'Active', 'Paused', 'Ended', 'Archived'], list: true, filter: true, default: 'Draft' }),
+      f('startDate', 'Start date', 'date', { list: true }), f('endDate', 'End date', 'date', { list: true }),
+      f('industries', 'Target industries', 'tags', { help: 'Leave empty for all industries.' }), f('services', 'Services offered', 'tags'), f('channels', 'Channels', 'tags'),
+      f('objective', 'Objective', 'textarea'), f('offer', 'Offer summary', 'textarea'),
+      f('targetLeads', 'Target leads', 'number'), f('targetConversions', 'Target paid conversions', 'number'), f('budget', 'Campaign budget (LKR)', 'money'),
+      f('trialCapacity', 'Concurrent trial capacity', 'number', { help: 'Trial campaigns only. Activation above capacity needs an authorised override.' }),
+      ref('ownerId', 'Campaign owner', 'users', { list: true, filter: true }), f('notes', 'Notes', 'textarea'),
+    ],
+  },
+  {
+    key: 'training-programs', model: 'trainingProgram', label: 'Training programme', plural: 'Training programmes', module: 'company',
+    permissions: { view: 'training.view', create: 'training.manage', edit: 'training.manage', delete: 'training.manage' }, search: ['title'],
+    fields: [
+      f('title', 'Title', 'text', { required: true, list: true, max: 190 }), f('description', 'Description', 'textarea'),
+      f('audience', 'Audience', 'select', { options: ['all', 'inbound', 'outbound'], list: true, default: 'all' }),
+      f('durationDays', 'Duration (days)', 'number', { required: true, list: true, default: 5 }), f('passMark', 'Quiz pass mark %', 'percent', { required: true, list: true, default: 80 }),
+      f('status', 'Status', 'select', { options: ['Active', 'Draft', 'Retired'], list: true, filter: true, default: 'Active' }),
+    ],
+  },
+  {
+    key: 'training-modules', model: 'trainingModule', label: 'Training lesson', plural: 'Training lessons', module: 'company',
+    permissions: { view: 'training.manage', create: 'training.manage', edit: 'training.manage', delete: 'training.manage' }, search: ['title'], defaultSort: { field: 'day', dir: 'asc' },
+    fields: [
+      ref('programId', 'Programme', 'training-programs', { required: true, list: true, filter: true }), f('day', 'Day', 'number', { required: true, list: true }), f('position', 'Order within day', 'number', { required: true, list: true, default: 1 }),
+      f('title', 'Title', 'text', { required: true, list: true, max: 190 }), f('track', 'Track', 'select', { options: ['all', 'inbound', 'outbound'], list: true, filter: true, default: 'all' }),
+      f('minutes', 'Estimated minutes', 'number', { default: 20 }), f('content', 'Lesson', 'textarea', { help: 'Plain text. Lines starting with "# " are headings, "- " are bullet points.' }),
+      f('script', 'Sales script', 'textarea', { help: 'Shown with a copy button. Use [Name], [Business] placeholders.' }), f('videoUrl', 'Video link', 'url'),
+      f('quiz', 'Quiz (JSON: [{"q":"…","choices":["a","b"],"correct":0,"explain":"…"}])', 'json'), f('practical', 'Practical task (submitted for manager review)', 'textarea'),
     ],
   },
   {
@@ -184,7 +224,7 @@ export const RESOURCES: ResourceDef[] = [
   {
     key: 'message-templates', model: 'messageTemplate', label: 'Message template', plural: 'Message templates', module: 'sales',
     permissions: { view: 'leads.view', create: 'sales.deals.manage', edit: 'sales.deals.manage', delete: 'sales.deals.manage' }, search: ['name', 'body'],
-    fields: [f('name', 'Name', 'text', { required: true, list: true }), f('channel', 'Channel', 'select', { options: ['whatsapp', 'email', 'sms'], list: true }), f('body', 'Body', 'textarea', { required: true, help: 'Use {{name}} placeholders.' })],
+    fields: [f('name', 'Name', 'text', { required: true, list: true }), f('category', 'Category', 'select', { options: ['trial', 'sales', 'general'], list: true, filter: true, default: 'general' }), f('channel', 'Channel', 'select', { options: ['whatsapp', 'email', 'sms'], list: true }), f('version', 'Version', 'number', { list: true, readOnly: true, editOnly: true }), f('active', 'Active', 'boolean', { list: true, default: true }), f('body', 'Body', 'textarea', { required: true, help: 'Placeholders: {{name}}, {{business}}, {{rep}}, {{startDate}}, {{deadline}}.' })],
   },
   {
     key: 'library-items', model: 'libraryItem', label: 'Library item', plural: 'Knowledge library', module: 'company',
@@ -314,7 +354,7 @@ export const RESOURCES: ResourceDef[] = [
     fields: [ref('clientId', 'Client', 'clients', { required: true, list: true, filter: true }), ref('projectId', 'Project', 'projects'), f('month', 'Month (YYYY-MM)', 'text', { required: true, list: true }), f('cycleStart', 'Cycle start', 'date', { list: true }), f('weeks', 'Weeks', 'number'), f('objectives', 'Monthly objectives', 'textarea'), f('strategy', 'Campaign strategy', 'textarea'), f('contentPillars', 'Content pillars', 'tags'), f('audienceResearch', 'Audience research', 'textarea'), f('competitorResearch', 'Competitor research', 'textarea'), f('trends', 'Current market trends', 'textarea'), f('promotions', 'Promotional campaigns', 'textarea'), f('productPriorities', 'Product priorities', 'textarea'), f('postingFrequency', 'Posting frequency', 'text'), f('budget', 'Campaign budget', 'money', { list: true }), f('kpis', 'Expected KPIs', 'tags'), f('status', 'Status', 'select', { options: ['Draft', 'Submitted', 'Approved', 'Active', 'Closed'], list: true, filter: true })],
   },
   {
-    key: 'campaigns', model: 'campaign', label: 'Campaign', plural: 'Campaigns', module: 'social',
+    key: 'campaigns', model: 'campaign', label: 'Client campaign', plural: 'Client campaigns', module: 'social',
     permissions: { view: 'social.view', create: 'social.plans.manage', edit: 'social.plans.manage', delete: 'social.plans.manage' }, search: ['name'], scope: { client: 'clientId' },
     fields: [ref('clientId', 'Client', 'clients', { required: true, list: true, filter: true }), ref('planId', 'Monthly plan', 'marketing-plans'), ref('projectId', 'Project', 'projects'), f('name', 'Campaign', 'text', { required: true, list: true }), f('objective', 'Objective', 'textarea'), f('platforms', 'Platforms', 'tags'), f('startDate', 'Start', 'date', { list: true }), f('endDate', 'End', 'date', { list: true }), f('status', 'Status', 'select', { options: ['Planned', 'Active', 'Paused', 'Completed'], list: true, filter: true })],
   },

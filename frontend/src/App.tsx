@@ -22,6 +22,9 @@ const adm = () => import('@/pages/admin');
 const portal = () => import('@/pages/portal');
 const res = () => import('@/modules/resources/ResourcePages');
 const auth = () => import('@/pages/auth');
+const camp = () => import('@/pages/campaigns');
+const trial = () => import('@/pages/trial');
+const train = () => import('@/pages/training');
 
 const P = {
   Home: L(roleDash, 'HomeDashboard'), CompanyDashboard: L(dash, 'CompanyDashboard'), MyWorkspace: L(dash, 'MyWorkspace'), Notifications: L(dash, 'NotificationsPage'),
@@ -34,6 +37,7 @@ const P = {
   Documents: L(comp, 'DocumentsPage'), Chat: L(comp, 'ChatPage'), Reports: L(comp, 'ReportsCentre'),
   Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(adm, 'AuditAdmin'), Settings: L(adm, 'SettingsAdmin'),
   Portal: L(portal, 'PortalOverview'), PortalContent: L(portal, 'PortalContent'),
+  Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'),
   ResourceList: L(res, 'ResourceListPage'), ResourceDetail: L(res, 'ResourceDetailPage'), Account: L(auth, 'AccountPage'),
 };
 
@@ -72,6 +76,11 @@ export default function App() {
                 <Route path="sales/pipeline" element={S(<P.Pipeline />, 'sales.pipeline.view')} />
                 <Route path="sales/leads/:id" element={S(<P.LeadDetail />, 'leads.view')} />
                 <Route path="clients/:id" element={S(<P.ClientWorkspace />, 'clients.view')} />
+                <Route path="campaigns" element={S(<P.Campaigns />, 'campaigns.view')} />
+                <Route path="campaigns/:id" element={S(<P.Campaign />, 'campaigns.view')} />
+                <Route path="trials/:id" element={S(<P.Trial />, 'campaigns.view')} />
+                <Route path="training" element={S(<P.Training />)} />
+                <Route path="training/:id" element={S(<P.TrainingEnrollment />)} />
                 <Route path="projects" element={S(<P.Projects />, 'projects.view')} />
                 <Route path="projects/:id" element={S(<P.ProjectDetail />, 'projects.view')} />
                 <Route path="tasks" element={S(<P.Tasks />, 'projects.view')} />

@@ -14,6 +14,10 @@ export const PERMISSIONS = {
   'sales.pipeline.view': 'View sales pipeline', 'sales.deals.manage': 'Manage deals & convert won deals', 'sales.calls.log': 'Log sales calls & shifts',
   'sales.calls.review': 'Review sales calls', 'sales.commissions.view': 'View commissions', 'sales.targets.manage': 'Manage sales targets',
   'quotations.manage': 'Manage quotations', 'proposals.manage': 'Manage proposals',
+  'campaigns.view': 'View sales campaigns', 'campaigns.manage': 'Create & configure campaigns, templates and reassign leads',
+  'trials.manage': 'Run 14-day trials (enrol, onboard, milestones, conversion requests)', 'trials.verify_payment': 'Verify trial ad-budget and conversion payments',
+  'trials.close': 'Approve trial closures and reopen late replies',
+  'training.view': 'Take assigned sales training', 'training.manage': 'Manage training programmes, assign and sign off trainees',
   'services.view': 'View service catalogue', 'services.manage': 'Manage services', 'packages.manage': 'Manage service packages',
   'projects.view': 'View projects', 'projects.create': 'Create projects', 'projects.edit': 'Edit projects', 'projects.delete': 'Archive projects',
   'projects.tasks.edit': 'Create and edit tasks', 'projects.tasks.complete': 'Complete and review tasks',
@@ -45,31 +49,55 @@ export type Grant = { permission: string; scope: Scope };
 export interface RoleDef { key: string; name: string; grants: (string | [string, Scope])[] }
 
 const staffBase: (string | [string, Scope])[] = [
-  'dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', 'documents.view', 'finance.expenses.submit',
+  'dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', 'documents.view', 'finance.expenses.submit', 'training.view',
   ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned'], ['clients.view', 'assigned'], 'services.view',
 ];
 
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: 'super_admin', name: 'Super Administrator', grants: ['*'] },
   { key: 'director', name: 'CEO or Director', grants: ALL_PERMISSIONS.filter((p) => p !== 'portal.access' && p !== 'social.content.client_review') },
-  { key: 'operations_manager', name: 'Operations Manager', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'clients.create', 'clients.edit', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.templates.manage', 'projects.finance.view', 'projects.risks.manage', 'projects.changes.manage', 'time.view_team', 'time.approve', 'time.reports', 'employees.view', 'leave.approve', 'social.view', 'reports.view', 'reports.export', 'services.manage', 'packages.manage', 'documents.manage'] },
+  { key: 'operations_manager', name: 'Operations Manager', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'clients.create', 'clients.edit', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.templates.manage', 'projects.finance.view', 'projects.risks.manage', 'projects.changes.manage', 'time.view_team', 'time.approve', 'time.reports', 'employees.view', 'leave.approve', 'social.view', 'reports.view', 'reports.export', 'services.manage', 'packages.manage', 'documents.manage', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage'] },
   { key: 'department_manager', name: 'Department Manager', grants: [...staffBase, ['projects.view', 'department'], ['projects.tasks.complete', 'department'], ['time.view_team', 'department'], ['time.approve', 'department'], ['employees.view', 'department'], ['leave.approve', 'department'], 'reports.view'] },
   { key: 'project_manager', name: 'Project Manager', grants: [...staffBase, 'clients.view', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.risks.manage', 'projects.changes.manage', 'projects.templates.manage', ['projects.finance.view', 'assigned'], ['time.view_team', 'team'], ['time.approve', 'team'], 'reports.view'] },
-  { key: 'marketing_manager', name: 'Marketing Manager', grants: [...staffBase, 'clients.view', 'clients.edit', 'leads.view', 'proposals.manage', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.complete', 'social.view', 'social.clients.manage', 'social.plans.manage', 'social.research.edit', 'social.research.approve', 'social.content.create', 'social.content.edit', 'social.content.approve', 'social.publish', 'social.ads.manage', 'social.reports.manage', 'social.ai.use', ['time.view_team', 'department'], ['time.approve', 'department'], 'reports.view'] },
+  { key: 'marketing_manager', name: 'Marketing Manager', grants: [...staffBase, 'clients.view', 'clients.edit', 'leads.view', 'proposals.manage', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.complete', 'social.view', 'social.clients.manage', 'social.plans.manage', 'social.research.edit', 'social.research.approve', 'social.content.create', 'social.content.edit', 'social.content.approve', 'social.publish', 'social.ads.manage', 'social.reports.manage', 'social.ai.use', ['time.view_team', 'department'], ['time.approve', 'department'], 'reports.view', 'campaigns.view', 'trials.manage'] },
   { key: 'account_manager', name: 'Account Manager', grants: [...staffBase, ['clients.view', 'assigned'], ['clients.edit', 'assigned'], ['projects.view', 'assigned'], 'social.view', 'social.content.edit', 'social.content.approve', 'social.reports.manage', 'proposals.manage', 'quotations.manage'] },
-  { key: 'sales_manager', name: 'Sales Manager', grants: [...staffBase, 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.import', 'clients.view', 'clients.create', 'sales.pipeline.view', 'sales.deals.manage', 'sales.calls.log', 'sales.calls.review', 'sales.commissions.view', 'sales.targets.manage', 'quotations.manage', 'proposals.manage', ['time.view_team', 'team'], 'reports.view'] },
-  { key: 'sales_executive', name: 'Sales Executive', grants: [...staffBase, ['leads.view', 'own'], 'leads.create', ['leads.edit', 'own'], 'sales.pipeline.view', 'sales.calls.log', ['sales.commissions.view', 'own'], ['quotations.manage', 'own'], ['proposals.manage', 'own']] },
-  { key: 'research_executive', name: 'Research Executive', grants: [...staffBase, 'social.view', 'social.research.edit', 'social.ai.use'] },
+  { key: 'sales_manager', name: 'Sales Manager', grants: [...staffBase, 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.import', 'clients.view', 'clients.create', 'sales.pipeline.view', 'sales.deals.manage', 'sales.calls.log', 'sales.calls.review', 'sales.commissions.view', 'sales.targets.manage', 'quotations.manage', 'proposals.manage', ['time.view_team', 'team'], 'reports.view', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage'] },
+  { key: 'sales_executive', name: 'Sales Executive', grants: [...staffBase, ['leads.view', 'own'], 'leads.create', ['leads.edit', 'own'], 'sales.pipeline.view', 'sales.calls.log', ['sales.commissions.view', 'own'], ['quotations.manage', 'own'], ['proposals.manage', 'own'], 'campaigns.view', ['trials.manage', 'own']] },
+  { key: 'research_executive', name: 'Research Executive', grants: [...staffBase, 'social.view', 'social.research.edit', 'social.ai.use', 'campaigns.view', ['leads.view', 'own'], 'leads.create'] },
   { key: 'graphic_designer', name: 'Graphic Designer', grants: [...staffBase, 'social.view', 'social.content.edit', 'social.ai.use'] },
   { key: 'content_creator', name: 'Content Creator', grants: [...staffBase, 'social.view', 'social.content.create', 'social.content.edit', 'social.ai.use'] },
   { key: 'video_editor', name: 'Video Editor', grants: [...staffBase, 'social.view', 'social.content.edit'] },
   { key: 'software_developer', name: 'Software Developer', grants: [...staffBase, 'documents.view'] },
-  { key: 'finance_officer', name: 'Finance Officer', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'projects.view', 'projects.finance.view', 'finance.view', 'finance.journals.post', 'finance.invoices.manage', 'finance.receipts.manage', 'finance.expenses.approve', 'finance.cheques.manage', 'finance.payroll.view', 'finance.payroll.manage', 'finance.reports', 'finance.team_payments.manage', 'time.rates.manage', 'employees.view', 'employees.private', 'reports.view', 'reports.export'] },
-  { key: 'hr_officer', name: 'HR Officer', grants: [...staffBase, 'employees.view', 'employees.manage', 'employees.private', 'departments.manage', 'leave.approve', 'attendance.manage', 'time.view_team', 'finance.payroll.view', 'documents.manage'] },
+  { key: 'finance_officer', name: 'Finance Officer', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'projects.view', 'projects.finance.view', 'finance.view', 'finance.journals.post', 'finance.invoices.manage', 'finance.receipts.manage', 'finance.expenses.approve', 'finance.cheques.manage', 'finance.payroll.view', 'finance.payroll.manage', 'finance.reports', 'finance.team_payments.manage', 'time.rates.manage', 'employees.view', 'employees.private', 'reports.view', 'reports.export', 'campaigns.view', 'trials.verify_payment'] },
+  { key: 'hr_officer', name: 'HR Officer', grants: [...staffBase, 'employees.view', 'employees.manage', 'employees.private', 'departments.manage', 'leave.approve', 'attendance.manage', 'time.view_team', 'finance.payroll.view', 'documents.manage', 'training.manage'] },
   { key: 'employee', name: 'Employee', grants: staffBase },
-  { key: 'intern', name: 'Intern', grants: ['dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned']] },
+  { key: 'intern', name: 'Intern', grants: ['dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', 'training.view', ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned']] },
   { key: 'external_contractor', name: 'External Contractor', grants: ['dashboard.view', 'time.track', ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned'], 'approvals.view'] },
   { key: 'client', name: 'Client', grants: ['portal.access', ['social.content.client_review', 'own'], 'approvals.view'] },
+];
+
+/**
+ * Grants added after go-live. Roles created by earlier seeds are topped up
+ * once with these (the seed records that it ran), so administrators' later
+ * edits are never overwritten.
+ */
+export const GRANT_UPGRADES: { id: string; grants: Record<string, (string | [string, Scope])[]> }[] = [
+  {
+    id: '2026-12-campaigns-training',
+    grants: {
+      director: ['campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.verify_payment', 'trials.close', 'training.view', 'training.manage'],
+      operations_manager: ['campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.view', 'training.manage'],
+      sales_manager: ['campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.view', 'training.manage'],
+      sales_executive: ['campaigns.view', ['trials.manage', 'own'], 'training.view'],
+      marketing_manager: ['campaigns.view', 'trials.manage', 'training.view'],
+      account_manager: ['training.view'],
+      research_executive: ['campaigns.view', 'training.view'],
+      finance_officer: ['campaigns.view', 'trials.verify_payment', 'training.view'],
+      hr_officer: ['training.view', 'training.manage'],
+      department_manager: ['training.view'], project_manager: ['training.view'], graphic_designer: ['training.view'], content_creator: ['training.view'],
+      video_editor: ['training.view'], software_developer: ['training.view'], employee: ['training.view'], intern: ['training.view'],
+    },
+  },
 ];
 
 /** Legacy role name → new role key (legacy roles table had 7 roles). */
