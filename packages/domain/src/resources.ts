@@ -49,7 +49,8 @@ export interface ResourceDef {
   search: string[];
   defaultSort?: { field: string; dir: 'asc' | 'desc' };
   scope?: ScopeRule;
-  softDelete?: 'archived' | 'active' | 'status';
+  /** archived: `archived` flag · active: `active` flag · status: status → Inactive · statusArchived: status → Archived (recycle bin, restorable) */
+  softDelete?: 'archived' | 'active' | 'status' | 'statusArchived';
   readOnly?: boolean;
   /** Where records are created when not via generic create. */
   createVia?: string;
@@ -139,7 +140,7 @@ export const RESOURCES: ResourceDef[] = [
   {
     key: 'sales-campaigns', model: 'salesCampaign', label: 'Campaign', plural: 'Campaigns', module: 'sales',
     permissions: { view: 'campaigns.view', create: 'campaigns.manage', edit: 'campaigns.manage', delete: 'campaigns.manage' },
-    search: ['name', 'code'], defaultSort: { field: 'startDate', dir: 'desc' },
+    search: ['name', 'code'], defaultSort: { field: 'startDate', dir: 'desc' }, softDelete: 'statusArchived',
     fields: [
       f('code', 'Code', 'text', { required: true, list: true, max: 40, help: 'Short unique code, e.g. HW-TOUR-2026.' }), f('name', 'Campaign name', 'text', { required: true, list: true, max: 190 }),
       f('kind', 'Type', 'select', { options: ['industry', 'trial'], required: true, list: true, filter: true, default: 'industry', help: '“trial” enables the 14-day free trial workspace (applications, agreements & payments, delivery, renewals, closure).' }),

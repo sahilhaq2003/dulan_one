@@ -56,10 +56,11 @@ export function scopeWhere(def: ResourceDef, u: AuthUser, permission = def.permi
 }
 
 function softDeleteWhere(def: ResourceDef, includeArchived: boolean | 'only'): Record<string, unknown> {
-  if (includeArchived === 'only') return def.softDelete === 'archived' ? { archived: true } : def.softDelete === 'active' ? { active: false } : { id: -1 };
+  if (includeArchived === 'only') return def.softDelete === 'archived' ? { archived: true } : def.softDelete === 'active' ? { active: false } : def.softDelete === 'statusArchived' ? { status: 'Archived' } : { id: -1 };
   if (includeArchived || !def.softDelete) return {};
   if (def.softDelete === 'archived') return { archived: false };
   if (def.softDelete === 'active') return { active: true };
+  if (def.softDelete === 'statusArchived') return { status: { not: 'Archived' } };
   return {};
 }
 
@@ -267,7 +268,7 @@ async function disableUsers(tx: any, ids: number[]) {
  * Everything else follows the database rules: dependent details cascade, optional links are cleared.
  * Returned `userIds` are signed out of the in-memory session cache after the transaction.
  */
-type Effects = { removed?: string[]; disabledUsers?: number[] };
+type Effects = { removed?: string[]; disabledUsers?: number[]; previousStatus?: string };
 const CONNECTED: Record<string, {
   archive?: (tx: any, row: Record<string, any>) => Promise<Effects>;
   restore?: (tx: any, row: Record<string, any>, archived: Effects) => Promise<void>;
@@ -314,6 +315,18 @@ const CONNECTED: Record<string, {
       return { removed };
     },
   },
+  'sales-campaigns': {
+    // Trials belong to the campaign and go with it; leads are customer records and are only unlinked.
+    purge: async (tx, row) => {
+      const trials = (await tx.trialEnrollment.findMany({ where: { campaignId: row.id }, select: { id: true } })).map((x: { id: number }) => x.id);
+      if (trials.length) {
+        await tx.fileObject.updateMany({ where: { entityType: 'trial', entityId: { in: trials } , deletedAt: null }, data: { deletedAt: new Date() } });
+        await tx.trialEnrollment.deleteMany({ where: { campaignId: row.id } });
+      }
+      const leads = await tx.lead.count({ where: { campaignId: row.id } });
+      return { removed: [...(trials.length ? [`${trials.length} trial record(s)`] : []), ...(leads ? [`${leads} lead(s) kept and unlinked from the campaign`] : [])] };
+    },
+  },
   projects: {
     purge: async (tx, row) => {
       // Tasks cascade in the database; their files and timeline entries go too.
@@ -347,11 +360,15 @@ resourcesRouter.delete('/r/:resource/:id', route(async (req, res) => {
     if (!before) throw notFound();
     const blocked = await DELETE_RULES[def.key]?.(tx, before, u, !soft);
     if (blocked) throw unprocessable(blocked);
-    const already = (def.softDelete === 'archived' && before.archived) || (def.softDelete === 'active' && before.active === false);
+    const already = (def.softDelete === 'archived' && before.archived) || (def.softDelete === 'active' && before.active === false) || (def.softDelete === 'statusArchived' && before.status === 'Archived');
     if (soft && !already) effects = (await CONNECTED[def.key]?.archive?.(tx, before)) ?? {};
     if (soft && def.softDelete === 'archived') await t.update({ where: { id }, data: { archived: true } });
     else if (soft && def.softDelete === 'active') await t.update({ where: { id }, data: { active: false } });
     else if (soft && def.softDelete === 'status') await t.update({ where: { id }, data: { status: 'Inactive' } });
+    else if (soft && def.softDelete === 'statusArchived') {
+      if (!already) effects = { ...effects, previousStatus: before.status };
+      await t.update({ where: { id }, data: { status: 'Archived' } });
+    }
     else {
       effects = (await CONNECTED[def.key]?.purge?.(tx, before)) ?? {};
       try {
@@ -429,12 +446,11 @@ resourcesRouter.post('/r/:resource/:id/restore', route(async (req, res) => {
     const t = (tx as unknown as Record<string, any>)[def.model];
     const before = await t.findFirst({ where: { AND: [{ id }, adminDelete ? {} : scopeWhere(def, u, def.permissions.delete!)] } });
     if (!before) throw notFound();
-    await t.update({ where: { id }, data: def.softDelete === 'archived' ? { archived: false } : { active: true } });
-    // Undo what the archive switched off (e.g. the client's portal logins).
-    if (CONNECTED[def.key]?.restore) {
-      const last = await tx.auditLog.findFirst({ where: { entityType: def.key, entityId: String(id), action: `${def.key}.archived` }, orderBy: { createdAt: 'desc' } });
-      await CONNECTED[def.key].restore!(tx, before, (last?.details ?? {}) as Effects);
-    }
+    // The latest archive entry says what the archive switched off (e.g. portal logins, the previous status).
+    const last = await tx.auditLog.findFirst({ where: { entityType: def.key, entityId: String(id), action: `${def.key}.archived` }, orderBy: { createdAt: 'desc' } });
+    const archived = (last?.details ?? {}) as Effects;
+    await t.update({ where: { id }, data: def.softDelete === 'archived' ? { archived: false } : def.softDelete === 'statusArchived' ? { status: archived.previousStatus && archived.previousStatus !== 'Archived' ? archived.previousStatus : 'Ended' } : { active: true } });
+    await CONNECTED[def.key]?.restore?.(tx, before, archived);
     await audit(tx, u.id, `${def.key}.restored`, def.key, id, null, req.ip);
   });
   res.json({ ok: true });
@@ -461,7 +477,7 @@ resourcesRouter.get('/lookup/:resource', route(async (req, res) => {
  * their history and can be restored or deleted forever from here.
  */
 const BIN_LABEL_FIELDS = ['name', 'title', 'companyName', 'subject', 'number', 'referenceNo', 'month'];
-const binResources = () => Object.values(RESOURCE_MAP).filter((d) => d.softDelete === 'archived' || d.softDelete === 'active');
+const binResources = () => Object.values(RESOURCE_MAP).filter((d) => d.softDelete === 'archived' || d.softDelete === 'active' || d.softDelete === 'statusArchived');
 const binLabel = (def: ResourceDef, row: Record<string, any>) => {
   const f = LABEL_FIELD[def.key] ?? BIN_LABEL_FIELDS.find((n) => def.fields.some((x) => x.name === n) && row[n]);
   const main = f && row[f] ? String(row[f]) : `#${row.id}`;

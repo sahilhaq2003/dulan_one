@@ -84,7 +84,7 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
   const canCreate = !!def.permissions.create && can(def.permissions.create) && (!def.readOnly || !!Custom) && (def.key !== 'quotations' || !!Custom);
   const filterFields = def.fields.filter((f) => f.filter && f.type === 'select');
   const open = (r: Record<string, unknown>) => (DETAIL_ROUTES[key] && !showArchived ? nav(DETAIL_ROUTES[key](r.id as number)) : setEditing(r));
-  const canSeeArchived = (def.softDelete === 'archived' || def.softDelete === 'active') && (can('admin.delete') || (!!def.permissions.delete && can(def.permissions.delete)));
+  const canSeeArchived = (def.softDelete === 'archived' || def.softDelete === 'active' || def.softDelete === 'statusArchived') && (can('admin.delete') || (!!def.permissions.delete && can(def.permissions.delete)));
 
   return (
     <div>
@@ -141,6 +141,7 @@ const CONNECTED_NOTE: Record<string, string> = {
   projects: 'Its tasks, milestones, risks and checklist are removed; invoices and time entries are kept and simply unlinked.',
   tasks: 'Its sub-tasks and assignments are removed; logged time is kept and unlinked.',
   'content-items': 'Its versions, assignments and publishing jobs are removed.',
+  'sales-campaigns': 'Its trial records and package links are removed; its leads are kept and simply unlinked from the campaign.',
 };
 
 /**
@@ -155,8 +156,8 @@ export function DeleteActions({ def, record, onChanged, compact }: { def: Resour
   const [busy, setBusy] = useState(false);
   const admin = can('admin.delete');
   const hasPerm = !def.readOnly && !!def.permissions.delete && can(def.permissions.delete);
-  const binnable = def.softDelete === 'archived' || def.softDelete === 'active';
-  const inBin = (def.softDelete === 'archived' && record.archived === true) || (def.softDelete === 'active' && record.active === false);
+  const binnable = def.softDelete === 'archived' || def.softDelete === 'active' || def.softDelete === 'statusArchived';
+  const inBin = (def.softDelete === 'archived' && record.archived === true) || (def.softDelete === 'active' && record.active === false) || (def.softDelete === 'statusArchived' && record.status === 'Archived');
   const canSoft = !!def.softDelete && !inBin && (hasPerm || admin);
   const canRestore = binnable && inBin && (hasPerm || admin);
   const canHardDelete = admin || (!def.softDelete && hasPerm);

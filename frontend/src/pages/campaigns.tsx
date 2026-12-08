@@ -10,12 +10,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCopy, Clock, ExternalLink, GraduationCap, MessageCircle, Phone, PhoneCall, Plus, Rocket, Search, Send, Settings2, Target, Trophy, UserCog, Users2, XCircle,
+  Pencil,
 } from 'lucide-react';
 import { RESOURCE_MAP, LEAD_CAMPAIGN_STATUSES, CLOSED_LEAD_STATUSES } from '@dulan/domain';
 import { get, post, put, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Sheet, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
+import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { cn, money, fmtDate, fmtDateTime, toLocalInput, fromLocalInput, today, addDays } from '@/lib/utils';
 
 /* ------------------------------------------------------------------ shared helpers */
@@ -135,6 +137,10 @@ export function CampaignWorkspace() {
         breadcrumbs={<Link to="/campaigns" className="text-xs text-subtle hover:text-primary">Campaigns</Link>}
         title={<span className="flex flex-wrap items-center gap-2">{c.name}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{!c.acceptsIntake && c.status === 'Active' && <Badge tone="warning">Intake closed</Badge>}</span>}
         description={`${c.code} · ${kindLabel(c.kind)} · ${c.startDate ? fmtDate(c.startDate) : '—'} → ${c.endDate ? fmtDate(c.endDate) : 'open-ended'}`}
+        actions={<div className="flex flex-wrap gap-2">
+          {can('campaigns.manage') && tab !== 'settings' && <Button size="sm" variant="outline" onClick={() => setTab('settings')}><Pencil className="h-4 w-4" />Edit campaign</Button>}
+          <RecordDeleteButtons resource="sales-campaigns" record={c} after="/campaigns" />
+        </div>}
       />
       <TabsBar tabs={tabs} value={tab} onChange={setTab}>
         <TabPanel value="overview"><OverviewTab data={ov.data!.data} onTab={setTab} /></TabPanel>

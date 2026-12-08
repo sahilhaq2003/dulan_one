@@ -265,6 +265,21 @@ run('Dulan One API (integration)', () => {
     }
   });
 
+  it('campaigns: recycle bin restores the previous status; delete forever keeps the leads', async () => {
+    const camp = await prisma.salesCampaign.create({ data: { code: 'T-BIN-1', name: 'Bin campaign', status: 'Active' } });
+    const lead = await prisma.lead.create({ data: { referenceNo: 'DP-LD-T-CAMP', name: 'Campaign lead', stageId: 1, campaignId: camp.id } });
+    expect((await request(app).delete(`/api/r/sales-campaigns/${camp.id}`).set(as('admin'))).status).toBe(204);
+    expect((await prisma.salesCampaign.findUniqueOrThrow({ where: { id: camp.id } })).status).toBe('Archived');
+    const bin = await request(app).get('/api/recycle-bin/sales-campaigns').set(as('admin'));
+    expect(bin.body.data.some((x: { id: number }) => x.id === camp.id)).toBe(true);
+    expect((await request(app).post(`/api/r/sales-campaigns/${camp.id}/restore`).set(as('admin'))).status).toBe(200);
+    expect((await prisma.salesCampaign.findUniqueOrThrow({ where: { id: camp.id } })).status).toBe('Active');
+    expect((await request(app).delete(`/api/r/sales-campaigns/${camp.id}?permanent=true`).set(as('mm'))).status).toBe(403);
+    expect((await request(app).delete(`/api/r/sales-campaigns/${camp.id}?permanent=true`).set(as('admin'))).status).toBe(204);
+    expect(await prisma.salesCampaign.findUnique({ where: { id: camp.id } })).toBeNull();
+    expect((await prisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).campaignId).toBeNull();
+  });
+
   it('activity log filters by kind, module and person; restricted to auditors', async () => {
     expect((await request(app).get('/api/admin/audit').set(as('sales1'))).status).toBe(403);
     const facets = await request(app).get('/api/admin/audit/facets').set(as('admin'));
