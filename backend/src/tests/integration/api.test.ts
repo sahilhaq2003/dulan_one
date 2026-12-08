@@ -212,6 +212,18 @@ run('Dulan One API (integration)', () => {
     const entry = await prisma.auditLog.findFirst({ where: { action: 'users.deleted', entityId: String(u.id) } });
     expect(JSON.stringify(entry?.details)).not.toContain('secret-hash');
     expect((entry?.details as { snapshot: { name: string } }).snapshot.name).toBe('Temp User');
+    // Roles: built-in roles are kept; a custom role with no users can be deleted.
+    const sys = await prisma.role.findFirstOrThrow({ where: { isSystem: true } });
+    expect((await request(app).delete(`/api/r/roles/${sys.id}?permanent=true`).set(as('admin'))).status).toBe(422);
+    const custom = await prisma.role.create({ data: { key: 'temp_role', name: 'Temp role', permissions: { create: [{ permission: 'dashboard.view', scope: 'all' }] } } });
+    expect((await request(app).delete(`/api/r/roles/${custom.id}?permanent=true`).set(as('admin'))).status).toBe(204);
+    expect(await prisma.rolePermission.count({ where: { roleId: custom.id } })).toBe(0);
+    // Disabling a user through the generic delete signs them out at once.
+    const before = await prisma.user.findUniqueOrThrow({ where: { id: ids.sales2 } });
+    expect((await request(app).delete(`/api/r/users/${ids.sales2}`).set(as('admin'))).status).toBe(204);
+    expect((await request(app).get('/api/auth/me').set(as('sales2'))).status).toBe(401);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.sales2 } })).sessionVersion).toBe(before.sessionVersion + 1);
+    expect((await request(app).post(`/api/r/users/${ids.sales2}/restore`).set(as('admin'))).status).toBe(200);
     const j = await prisma.journal.findFirst();
     if (j) expect((await request(app).delete(`/api/r/journals/${j.id}?permanent=true`).set(as('admin'))).status).toBe(422);
   });

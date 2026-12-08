@@ -1,16 +1,18 @@
 import { lazy, Suspense, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { get, post, put, patch, Paged } from '@/lib/api';
+import { get, post, put, patch, del, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useSearchParams } from 'react-router-dom';
-import { Badge, Button, Card, DataTable, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select, Skeleton, Textarea, TabsBar, TabPanel, statusTone } from '@/components/ui';
+import { Badge, Button, Card, Confirm, DataTable, EmptyState, Field, Input, Modal, PageHeader, Pagination, Select, Skeleton, Textarea, TabsBar, TabPanel, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { fmtDateTime, titleCase } from '@/lib/utils';
+import { Trash2 } from 'lucide-react';
 
 export function UsersAdmin() {
   const qc = useQueryClient();
-  const { me } = useAuth();
+  const { me, can } = useAuth();
+  const [removing, setRemoving] = useState<any | null>(null);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState('');
   const users = useQuery({ queryKey: ['admin-users', page, q], queryFn: () => get<Paged<any>>('/r/users', { page, q: q || undefined, archived: 'true' }) });
@@ -27,9 +29,12 @@ export function UsersAdmin() {
         { key: 'mfaEnabled', header: 'MFA', cell: (u) => (u.mfaEnabled ? <Badge tone="success">On</Badge> : <Badge>Off</Badge>) },
         { key: 'lastLoginAt', header: 'Last login', cell: (u) => fmtDateTime(u.lastLoginAt) },
         { key: 'active', header: 'Status', cell: (u) => <Badge tone={u.active ? 'success' : 'danger'}>{u.active ? 'Active' : 'Disabled'}</Badge> },
-        { key: 'a', header: '', cell: (u) => u.id !== me?.id && <span className="flex gap-1"><Button size="sm" variant="outline" onClick={async () => { const r = await post<{ resetLink?: string }>(`/admin/users/${u.id}/reset-password`); toast.success(r.resetLink ? `Reset link (SMTP not configured): ${r.resetLink}` : 'Reset link emailed', { duration: 15000 }); }}>Reset password</Button><Button size="sm" variant="ghost" onClick={async () => { await patch(`/admin/users/${u.id}`, { active: !u.active }); users.refetch(); }}>{u.active ? 'Disable' : 'Enable'}</Button></span> },
+        { key: 'a', header: '', cell: (u) => u.id !== me?.id && <span className="flex gap-1"><Button size="sm" variant="outline" onClick={async () => { const r = await post<{ resetLink?: string }>(`/admin/users/${u.id}/reset-password`); toast.success(r.resetLink ? `Reset link (SMTP not configured): ${r.resetLink}` : 'Reset link emailed', { duration: 15000 }); }}>Reset password</Button><Button size="sm" variant="ghost" onClick={async () => { await patch(`/admin/users/${u.id}`, { active: !u.active }); users.refetch(); }}>{u.active ? 'Disable' : 'Enable'}</Button>{can('admin.delete') && <Button size="sm" variant="ghost" className="text-danger" aria-label={`Delete ${u.name}`} onClick={() => setRemoving(u)}><Trash2 className="h-4 w-4" /></Button>}</span> },
       ]} />
       <Pagination page={page} pages={users.data?.pages ?? 1} onPage={setPage} />
+      <Confirm open={!!removing} onOpenChange={(o) => !o && setRemoving(null)} danger confirmLabel="Delete user" title={`Delete ${removing?.name ?? ''} permanently?`}
+        body="The user account is removed and signed out everywhere. If this person has work history (time entries, timesheets, tasks, invoices) the delete is refused — disable the account instead to keep that history. A copy stays in the Activity Log."
+        onConfirm={async () => { try { await del(`/r/users/${removing.id}?permanent=true`); toast.success('User deleted'); users.refetch(); } catch (e) { toast.error((e as Error).message); throw e; } }} />
       <Modal open={open} onOpenChange={setOpen} title="Invite user" footer={<Button onClick={async () => { try { const r = await post<{ inviteLink?: string }>('/admin/users', { ...f, managerId: f.managerId ?? undefined, employeeId: f.employeeId ?? undefined }); toast.success(r.inviteLink ? `Invitation link (SMTP not configured): ${r.inviteLink}` : 'Invitation sent', { duration: 20000 }); setOpen(false); qc.invalidateQueries({ queryKey: ['admin-users'] }); } catch (e) { toast.error((e as Error).message); } }}>Send invitation</Button>}>
         <div className="grid gap-3"><Field label="Name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field><Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Role"><Select value={f.roleId || ''} onChange={(e) => setF({ ...f, roleId: Number(e.target.value) })}><option value="">Select…</option>{roles.data?.data.filter((r) => r.key !== 'client').map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
@@ -41,6 +46,8 @@ export function UsersAdmin() {
 }
 
 export function RolesAdmin() {
+  const { can } = useAuth();
+  const [removeRole, setRemoveRole] = useState(false);
   const roles = useQuery({ queryKey: ['admin-roles'], queryFn: () => get<{ data: any[] }>('/admin/roles') });
   const perms = useQuery({ queryKey: ['admin-perms'], queryFn: () => get<{ data: { key: string; label: string; module: string }[] }>('/admin/permissions') });
   const [sel, setSel] = useState<any>(null);
@@ -55,11 +62,14 @@ export function RolesAdmin() {
       <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
         <Card title="Roles"><ul className="space-y-0.5">{roles.data?.data.map((r) => <li key={r.id}><button onClick={() => pick(r)} className={`flex w-full justify-between rounded px-2 py-1.5 text-left text-sm hover:bg-muted ${sel?.id === r.id ? 'bg-muted font-medium' : ''}`}><span>{r.name}</span><span className="text-xs text-subtle">{r._count.users}</span></button></li>)}</ul></Card>
         {!sel ? <Card><EmptyState title="Select a role" /></Card> : sel.key === 'super_admin' ? <Card title={sel.name}><p className="text-sm">The super administrator has every permission.</p></Card> : (
-          <Card title={sel.name} actions={<Button size="sm" onClick={async () => { try { await put(`/admin/roles/${sel.id}`, { grants: Object.entries(grants).filter(([, s]) => s).map(([permission, scope]) => ({ permission, scope })) }); toast.success('Role saved; affected users get the change on their next request'); roles.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save</Button>}>
+          <Card title={sel.name} actions={<span className="flex gap-2">{can('admin.delete') && !sel.isSystem && <Button size="sm" variant="outline" className="text-danger" onClick={() => setRemoveRole(true)}><Trash2 className="h-4 w-4" />Delete role</Button>}<Button size="sm" onClick={async () => { try { await put(`/admin/roles/${sel.id}`, { grants: Object.entries(grants).filter(([, s]) => s).map(([permission, scope]) => ({ permission, scope })) }); toast.success('Role saved; affected users get the change on their next request'); roles.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Save</Button></span>}>
             <div className="space-y-4">{modules.map((m) => <div key={m}><p className="mb-1 text-xs font-semibold uppercase text-subtle">{m}</p><div className="grid gap-1 sm:grid-cols-2">{perms.data!.data.filter((p) => p.module === m).map((p) => <label key={p.key} className="flex items-center justify-between gap-2 rounded px-2 py-1 text-sm hover:bg-muted/50"><span>{p.label}</span><Select className="h-7 w-32 py-0 text-xs" value={grants[p.key] ?? ''} onChange={(e) => setGrants({ ...grants, [p.key]: e.target.value })} aria-label={p.label}><option value="">—</option>{['all', 'department', 'team', 'assigned', 'own'].map((s) => <option key={s} value={s}>{s}</option>)}</Select></label>)}</div></div>)}</div>
           </Card>
         )}
       </div>
+      <Confirm open={removeRole} onOpenChange={setRemoveRole} danger confirmLabel="Delete role" title={`Delete the role ${sel?.name ?? ''}?`}
+        body={sel?._count?.users ? `${sel._count.users} user(s) still have this role — move them to another role first.` : 'The role and its permissions are removed. A copy stays in the Activity Log.'}
+        onConfirm={async () => { try { await del(`/r/roles/${sel.id}?permanent=true`); toast.success('Role deleted'); setSel(null); roles.refetch(); } catch (e) { toast.error((e as Error).message); throw e; } }} />
       <Modal open={creating} onOpenChange={setCreating} title="New role" footer={<Button onClick={async () => { try { await post('/admin/roles', { ...nr, grants: [] }); setCreating(false); roles.refetch(); } catch (e) { toast.error((e as Error).message); } }}>Create</Button>}>
         <div className="space-y-3"><Field label="Key" help="lowercase_with_underscores"><Input value={nr.key} onChange={(e) => setNr({ ...nr, key: e.target.value })} /></Field><Field label="Name"><Input value={nr.name} onChange={(e) => setNr({ ...nr, name: e.target.value })} /></Field></div>
       </Modal>

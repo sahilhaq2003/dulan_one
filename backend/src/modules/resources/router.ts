@@ -13,7 +13,7 @@ import { Router } from 'express';
 import { RESOURCE_MAP, ResourceDef, buildSchema, FieldDef, REFERENCE_PREFIXES } from '@dulan/domain';
 import { prisma, route, notFound, forbidden, badRequest, pageQuery, paged, intParam, Prisma, unprocessable } from '../../lib/core.js';
 import { audit, diff, nextNumber, enqueueJob, activity } from '../../lib/services.js';
-import { AuthUser, can, scope, currentUser } from '../../middleware/auth.js';
+import { AuthUser, can, scope, currentUser, invalidatePrincipal } from '../../middleware/auth.js';
 
 const delegate = (def: ResourceDef) => (prisma as unknown as Record<string, any>)[def.model];
 
@@ -278,8 +278,14 @@ resourcesRouter.delete('/r/:resource/:id', route(async (req, res) => {
       }
       if (FILE_ENTITY[def.key]) await tx.fileObject.updateMany({ where: { entityType: FILE_ENTITY[def.key], entityId: id, deletedAt: null }, data: { deletedAt: new Date() } });
     }
+    // A disabled user is signed out everywhere at once (a deleted one has no sessions left).
+    if (def.key === 'users' && soft) {
+      await tx.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } } });
+      await tx.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+    }
     await audit(tx, u.id, `${def.key}.${soft ? 'archived' : 'deleted'}`, def.key, id, { snapshot: stripSecrets(before), permanent: !soft }, req.ip);
   });
+  if (def.key === 'users') invalidatePrincipal(id);
   res.status(204).end();
 }));
 
