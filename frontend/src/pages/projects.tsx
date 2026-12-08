@@ -9,7 +9,7 @@ import { get, post, put, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Sheet, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
-import { ResourceListPage } from '@/modules/resources/ResourcePages';
+import { ResourceListPage, RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { money, fmtDate, fmtDateTime, hours, today, titleCase } from '@/lib/utils';
 
@@ -169,7 +169,7 @@ function AssigneeEditor({ task, onSaved }: { task: any; onSaved: () => void }) {
 
 export function TaskDetailPage() {
   const { id } = useParams();
-  return <div className="max-w-3xl"><PageHeader title="Task" breadcrumbs={<Link to="/tasks" className="text-xs text-subtle hover:underline">Tasks</Link>} /><TaskPanel id={Number(id)} /></div>;
+  return <div className="max-w-3xl"><PageHeader title="Task" breadcrumbs={<Link to="/tasks" className="text-xs text-subtle hover:underline">Tasks</Link>} actions={<RecordDeleteButtons resource="tasks" record={{ id: Number(id) }} after="/tasks" />} /><TaskPanel id={Number(id)} /></div>;
 }
 
 export function TasksPage() {
@@ -242,7 +242,7 @@ export function ProjectDetail() {
   return (
     <div className="space-y-4">
       <PageHeader title={p.name} description={<>{p.referenceNo} · {d.client ? <Link className="hover:underline" to={`/clients/${d.client.id}`}>{d.client.name}</Link> : 'Internal'} · <Badge tone={statusTone(p.status)}>{p.status}</Badge></>} breadcrumbs={<Link to="/projects" className="text-xs text-subtle hover:underline">Projects</Link>}
-        actions={can('projects.edit') && p.status !== 'Closed' && <Button variant="outline" onClick={() => setCloseOpen(true)}>Close project</Button>} />
+        actions={<div className="flex flex-wrap gap-2"><RecordDeleteButtons resource="projects" record={p} after="/projects" />{can('projects.edit') && p.status !== 'Closed' && <Button variant="outline" onClick={() => setCloseOpen(true)}>Close project</Button>}</div>} />
       <div className="grid gap-3 sm:grid-cols-5">
         <Kpi label="Progress" value={`${Number(p.progress)}%`} hint="Weighted by milestones & tasks" />
         <Kpi label="Open tasks" value={count('To do') + count('In progress') + count('In review') + count('Blocked')} />

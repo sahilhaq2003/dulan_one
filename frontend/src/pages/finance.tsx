@@ -7,7 +7,7 @@ import { get, post, download, newRequestKey, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, SearchableSelect, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
-import { ResourceListPage } from '@/modules/resources/ResourcePages';
+import { ResourceListPage, RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { AccountSelect, LineItemsEditor, LineItem, CUSTOM_CREATE } from '@/modules/resources/customCreate';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { addDays, fmtDate, money, today, titleCase } from '@/lib/utils';
@@ -129,6 +129,7 @@ export function InvoiceDetail() {
     <div className="max-w-5xl space-y-4">
       <PageHeader title={`Invoice ${inv.number}`} description={<>{inv.client.name} · issued {fmtDate(inv.issueDate)} · due {fmtDate(inv.dueDate)} · <Badge tone={statusTone(inv.status)}>{inv.status}</Badge></>} breadcrumbs={<Link to="/finance/invoices" className="text-xs text-subtle hover:underline">Invoices</Link>}
         actions={<>
+          {inv.status === 'DRAFT' && <RecordDeleteButtons resource="invoices" record={inv} after="/finance/invoices" />}
           <Button variant="outline" onClick={() => download(`/finance/invoices/${inv.id}/pdf`, undefined, true)}><FileDown className="h-4 w-4" />PDF</Button>
           {can('finance.invoices.manage') && inv.status !== 'VOID' && <Button variant="outline" onClick={async () => { const x = await post<{ data: { url: string } }>(`/finance/invoices/${inv.id}/link`); setLink(x.data.url); }}><Link2 className="h-4 w-4" />Payment link</Button>}
           {can('finance.receipts.manage') && ['ISSUED', 'PARTIAL'].includes(inv.status) && <Button onClick={() => { setR({ ...r, amount: inv.balance }); setPay(true); }}>Record payment</Button>}

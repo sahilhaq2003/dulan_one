@@ -16,6 +16,7 @@ import { get, post, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, DropdownMenu, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, DataTable, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
+import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { cn, money, fmtDate, fmtDateTime, today, titleCase } from '@/lib/utils';
 
@@ -466,7 +467,7 @@ export function ClientWorkspace() {
   const d = q.data.data;
   return (
     <div className="space-y-4">
-      <PageHeader title={d.client.name} description={`${d.client.referenceNo} · ${d.client.industry?.name ?? 'No industry'} · Account manager: ${d.client.accountManager?.name ?? '—'}`} breadcrumbs={<Link to="/r/clients" className="text-xs text-subtle hover:underline">Clients</Link>} />
+      <PageHeader title={d.client.name} description={`${d.client.referenceNo} · ${d.client.industry?.name ?? 'No industry'} · Account manager: ${d.client.accountManager?.name ?? '—'}`} breadcrumbs={<Link to="/r/clients" className="text-xs text-subtle hover:underline">Clients</Link>} actions={<RecordDeleteButtons resource="clients" record={d.client} after="/r/clients" />} />
       <div className="grid gap-3 sm:grid-cols-4">
         <Kpi label="Active projects" value={d.projects.filter((p: any) => !['Completed', 'Closed', 'Cancelled'].includes(p.status)).length} />
         <Kpi label="Upcoming content" value={d.content.upcoming.length} />

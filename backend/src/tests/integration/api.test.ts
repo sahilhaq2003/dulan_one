@@ -224,8 +224,45 @@ run('Dulan One API (integration)', () => {
     expect((await request(app).get('/api/auth/me').set(as('sales2'))).status).toBe(401);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.sales2 } })).sessionVersion).toBe(before.sessionVersion + 1);
     expect((await request(app).post(`/api/r/users/${ids.sales2}/restore`).set(as('admin'))).status).toBe(200);
+    // A user with work history is "deleted" by removing the person; the history stays.
+    const entries = await prisma.timeEntry.count({ where: { userId: ids.designer } });
+    expect(entries).toBeGreaterThan(0);
+    expect((await request(app).delete(`/api/r/users/${ids.designer}?permanent=true`).set(as('admin'))).status).toBe(204);
+    const gone = await prisma.user.findUniqueOrThrow({ where: { id: ids.designer } });
+    expect(gone).toMatchObject({ name: `Deleted user #${ids.designer}`, active: false, mfaSecret: null });
+    expect(gone.email).toMatch(/@deleted\.invalid$/);
+    expect(await prisma.timeEntry.count({ where: { userId: ids.designer } })).toBe(entries);
+    expect((await request(app).post('/api/auth/login').send({ email: 'designer@test.local', password: 'Test-Password-123' })).status).toBe(401);
     const j = await prisma.journal.findFirst();
     if (j) expect((await request(app).delete(`/api/r/journals/${j.id}?permanent=true`).set(as('admin'))).status).toBe(422);
+  });
+
+  it('deleting a lead removes its own calls and emails; binning a client disables its portal logins until restored', async () => {
+    const lead = await request(app).post('/api/r/leads').set(as('admin')).send({ name: 'Lead to purge', stageId: 1 });
+    expect(lead.status).toBe(201);
+    const leadId = lead.body.data.id;
+    await prisma.salesCall.create({ data: { userId: ids.admin, leadId, callAt: new Date(), outcome: 'Interested' } });
+    await prisma.leadEmailActivity.create({ data: { userId: ids.admin, leadId, subject: 'Intro', sentAt: new Date() } });
+    await prisma.activity.create({ data: { entityType: 'lead', entityId: leadId, body: 'note', kind: 'event' } });
+    expect((await request(app).delete(`/api/r/leads/${leadId}?permanent=true`).set(as('admin'))).status).toBe(204);
+    expect(await prisma.lead.findUnique({ where: { id: leadId } })).toBeNull();
+    expect(await prisma.salesCall.count({ where: { leadId } })).toBe(0);
+    expect(await prisma.leadEmailActivity.count({ where: { leadId } })).toBe(0);
+    expect(await prisma.activity.count({ where: { entityType: 'lead', entityId: leadId } })).toBe(0);
+    const entry = await prisma.auditLog.findFirst({ where: { action: 'leads.deleted', entityId: String(leadId) } });
+    expect((entry?.details as { removed: string[] }).removed).toEqual(expect.arrayContaining(['1 email record(s)', '1 call record(s)']));
+
+    // Client One has the portal user: binning it signs the portal user out; restoring re-enables them.
+    expect((await request(app).delete(`/api/r/clients/${ids.client}`).set(as('admin'))).status).toBe(204);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.portal } })).active).toBe(false);
+    expect((await request(app).get('/api/auth/me').set(as('portal'))).status).toBe(401);
+    expect((await request(app).post(`/api/r/clients/${ids.client}/restore`).set(as('admin'))).status).toBe(200);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: ids.portal } })).active).toBe(true);
+    // A client with invoices cannot be deleted permanently (financial records are kept).
+    if (await prisma.invoice.count({ where: { clientId: ids.otherClient } })) {
+      const r = await request(app).delete(`/api/r/clients/${ids.otherClient}?permanent=true`).set(as('admin'));
+      expect(r.status).toBe(422);
+    }
   });
 
   it('activity log filters by kind, module and person; restricted to auditors', async () => {

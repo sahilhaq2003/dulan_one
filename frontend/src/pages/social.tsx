@@ -12,7 +12,7 @@ import { api, get, post, patch, download } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, DataTable, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
-import { ResourceListPage } from '@/modules/resources/ResourcePages';
+import { ResourceListPage, RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { AuthedMedia } from '@/modules/shared/FilesPanel';
 import { addDays, fmtDate, fmtDateTime, money, num, today, titleCase, toLocalInput, fromLocalInput, TZ } from '@/lib/utils';
 
@@ -352,7 +352,7 @@ export function ContentDetail() {
   const run = async (fn: () => Promise<unknown>, ok: string) => { try { await fn(); toast.success(ok); refresh(); } catch (e) { toast.error((e as Error).message); } };
   return (
     <div className="space-y-4">
-      <PageHeader title={c.title} description={<>{c.client.name} · {c.contentType.name} · {(c.platforms as string[]).join(', ')} · <Badge tone={statusTone(c.statusKey)}>{titleCase(c.statusKey)}</Badge> {c.approvalValid ? <Badge tone="success">Approved v{c.approvedVersion}</Badge> : <Badge tone="warning">Not approved</Badge>}</>} breadcrumbs={<Link to="/social/calendar" className="text-xs text-subtle hover:underline">Content calendar</Link>} />
+      <PageHeader title={c.title} description={<>{c.client.name} · {c.contentType.name} · {(c.platforms as string[]).join(', ')} · <Badge tone={statusTone(c.statusKey)}>{titleCase(c.statusKey)}</Badge> {c.approvalValid ? <Badge tone="success">Approved v{c.approvedVersion}</Badge> : <Badge tone="warning">Not approved</Badge>}</>} breadcrumbs={<Link to="/social/calendar" className="text-xs text-subtle hover:underline">Content calendar</Link>} actions={<RecordDeleteButtons resource="content-items" record={c} after="/social/calendar" />} />
       <Card title="Workflow">
         <div className="flex flex-wrap items-center gap-2">
           {c.allowedTransitions.map((s: any) => <Button key={s.key} size="sm" variant="outline" onClick={() => run(() => post(`/social/content/${cid}/transition`, { to: s.key, comment: trComment || undefined }), `Moved to ${s.label}`)}>→ {s.label}</Button>)}

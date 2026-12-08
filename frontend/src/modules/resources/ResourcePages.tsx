@@ -133,13 +133,23 @@ function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Rec
   );
 }
 
+/** What else a permanent delete takes care of, shown in the confirmation (mirrors the server). */
+const CONNECTED_NOTE: Record<string, string> = {
+  leads: 'Its calls, emails, trial records and lead-only meetings are removed too; a client created from it, and its proposals and deals, are kept.',
+  clients: 'Its contacts, subscriptions, content, campaigns, social accounts and draft invoices are removed and its portal logins are disabled. A client with issued, paid or voided invoices or ledger entries is kept (accounting records) — use the recycle bin for those.',
+  users: 'If this person has work history (time, timesheets, payroll, invoices), their login and personal details are removed and the history stays under “Deleted user”.',
+  projects: 'Its tasks, milestones, risks and checklist are removed; invoices and time entries are kept and simply unlinked.',
+  tasks: 'Its sub-tasks and assignments are removed; logged time is kept and unlinked.',
+  'content-items': 'Its versions, assignments and publishing jobs are removed.',
+};
+
 /**
  * Recycle bin / restore / permanent delete. With the resource's delete permission a record
  * is moved to the recycle bin (or deleted, for resources without a bin); administrators holding
  * `admin.delete` can restore binned records and delete any record permanently.
  * The server still enforces the business rules (e.g. posted ledger records are reversed, not erased).
  */
-export function DeleteActions({ def, record, onChanged }: { def: ResourceDef; record: Record<string, unknown>; onChanged: () => void }) {
+export function DeleteActions({ def, record, onChanged, compact }: { def: ResourceDef; record: Record<string, unknown>; onChanged: () => void; compact?: boolean }) {
   const { can } = useAuth();
   const [dlg, setDlg] = useState<'bin' | 'permanent' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -152,18 +162,28 @@ export function DeleteActions({ def, record, onChanged }: { def: ResourceDef; re
   const canHardDelete = admin || (!def.softDelete && hasPerm);
   if (!canSoft && !canHardDelete && !canRestore) return null;
   const label = def.label.toLowerCase();
+  const connected = CONNECTED_NOTE[def.key];
   const run = async (fn: () => Promise<unknown>, msg: string) => {
     try { await fn(); toast.success(msg); onChanged(); } catch (e) { toast.error((e as Error).message); throw e; }
   };
   return (
-    <div className="flex flex-wrap gap-2 border-t border-border pt-4">
-      {canRestore && <Button variant="outline" loading={busy} onClick={async () => { setBusy(true); try { await run(() => post(`/r/${def.key}/${record.id}/restore`), 'Restored'); } catch { /* toast shown */ } finally { setBusy(false); } }}><RotateCcw className="h-4 w-4" />Restore</Button>}
-      {canSoft && <Button variant="outline" className="text-danger" onClick={() => setDlg('bin')}>{binnable ? <Trash2 className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{binnable ? 'Move to recycle bin' : 'Mark inactive'}</Button>}
-      {canHardDelete && <Button variant="outline" className="text-danger" onClick={() => setDlg('permanent')}><Trash2 className="h-4 w-4" />{def.softDelete ? 'Delete forever' : 'Delete'}</Button>}
+    <div className={compact ? 'flex flex-wrap gap-2' : 'flex flex-wrap gap-2 border-t border-border pt-4'}>
+      {canRestore && <Button size={compact ? 'sm' : 'md'} variant="outline" loading={busy} onClick={async () => { setBusy(true); try { await run(() => post(`/r/${def.key}/${record.id}/restore`), 'Restored'); } catch { /* toast shown */ } finally { setBusy(false); } }}><RotateCcw className="h-4 w-4" />Restore</Button>}
+      {canSoft && <Button size={compact ? 'sm' : 'md'} variant="outline" className="text-danger" onClick={() => setDlg('bin')}>{binnable ? <Trash2 className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{binnable ? 'Move to recycle bin' : 'Mark inactive'}</Button>}
+      {canHardDelete && <Button size={compact ? 'sm' : 'md'} variant="outline" className="text-danger" onClick={() => setDlg('permanent')}><Trash2 className="h-4 w-4" />{def.softDelete ? 'Delete forever' : 'Delete'}</Button>}
       <Confirm open={dlg === 'bin'} onOpenChange={(o) => !o && setDlg(null)} danger confirmLabel={binnable ? 'Move to recycle bin' : 'Mark inactive'} title={binnable ? `Move this ${label} to the recycle bin?` : `Mark this ${label} inactive?`} body={binnable ? 'It is hidden from lists but keeps its history. It can be restored from the recycle bin.' : 'It stays on record but is marked inactive.'} onConfirm={() => run(() => del(`/r/${def.key}/${record.id}`), binnable ? 'Moved to the recycle bin' : 'Marked inactive')} />
-      <Confirm open={dlg === 'permanent'} onOpenChange={(o) => !o && setDlg(null)} danger confirmLabel="Delete forever" title={`Permanently delete this ${label}?`} body={`The ${label} and its attached files are removed for good. Dependent details go with it; records that must be kept (such as invoices or ledger entries) block the delete. A read-only copy stays in the Activity Log. This cannot be undone.`} onConfirm={() => run(() => del(`/r/${def.key}/${record.id}${def.softDelete ? '?permanent=true' : ''}`), 'Deleted permanently')} />
+      <Confirm open={dlg === 'permanent'} onOpenChange={(o) => !o && setDlg(null)} danger confirmLabel="Delete forever" title={`Permanently delete this ${label}?`} body={`The ${label} and its attached files are removed for good. Dependent details go with it; records that must be kept (such as invoices or ledger entries) block the delete. A read-only copy stays in the Activity Log. ${connected ? ` ${connected}` : ''} This cannot be undone.`} onConfirm={() => run(() => del(`/r/${def.key}/${record.id}${def.softDelete ? '?permanent=true' : ''}`), 'Deleted permanently')} />
     </div>
   );
+}
+
+/** Recycle-bin / delete buttons for a custom detail page header; goes to `after` once the record is gone. */
+export function RecordDeleteButtons({ resource, record, after }: { resource: string; record: Record<string, unknown>; after: string }) {
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const def = RESOURCE_MAP[resource];
+  if (!def) return null;
+  return <DeleteActions compact def={def} record={record} onChanged={() => { qc.invalidateQueries({ queryKey: ['r', resource] }); qc.invalidateQueries({ queryKey: ['recycle-bin'] }); nav(after); }} />;
 }
 
 /** Standalone detail page for resources without a custom workspace (/r/:resource/:id). */

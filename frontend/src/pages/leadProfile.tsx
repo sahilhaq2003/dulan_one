@@ -18,6 +18,7 @@ import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { cn, fmtDate, fmtDateTime, money, toLocalInput, fromLocalInput, today } from '@/lib/utils';
 import { EmailActivities, FileChip } from './research';
+import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { ConvertDialog } from './sales';
 
 /* ------------------------------------------------------------------ probability */
@@ -67,6 +68,7 @@ export function LeadProfile() {
         title={<span className="flex flex-wrap items-center gap-2">{l.name}<Badge tone={l.stage.isWon ? 'success' : l.stage.isLost ? 'danger' : 'primary'}>{l.stage.name}</Badge>{l.priority && <Badge tone={l.priority === 'High' ? 'danger' : l.priority === 'Medium' ? 'warning' : 'neutral'}>{l.priority} priority</Badge>}</span>}
         description={[l.contactPerson, l.jobTitle, l.phone, l.email].filter(Boolean).join(' · ')}
         actions={<div className="flex flex-wrap gap-2">
+          <RecordDeleteButtons resource="leads" record={l} after="/sales/pipeline" />
           {d.can.logCall && <Button size="sm" variant="outline" onClick={() => setDlg('call')}><PhoneCall className="h-4 w-4" />Add call activity</Button>}
           {d.can.logEmail && <Button size="sm" variant="outline" onClick={() => setTab('emails')}><Mail className="h-4 w-4" />Add email activity</Button>}
           {d.can.edit && !l.stage.isWon && <Button size="sm" variant="outline" onClick={() => setDlg('stage')}>Change stage</Button>}

@@ -242,6 +242,89 @@ const DELETE_RULES: Record<string, DeleteRule> = {
   'billing-schedules': async (tx, row) => ((await tx.invoice.count({ where: { billingItem: { scheduleId: row.id } } })) ? 'Invoices were already raised from this schedule — void them first.' : null),
   'financial-periods': async (_tx, row) => (row.status === 'closed' ? 'Closed financial periods cannot be deleted.' : null),
   accounts: async (tx, row, _u, permanent) => (permanent && (await tx.journalLine.count({ where: { accountId: row.id } })) ? 'This account has ledger entries — keep it deactivated instead.' : null),
+  clients: async (tx, row, _u, permanent) => {
+    if (!permanent) return null;
+    // Draft invoices are deleted with the client; issued, paid or voided invoices and ledger journals are tax/accounting records.
+    const [inv, jnl] = await Promise.all([tx.invoice.count({ where: { clientId: row.id, status: { not: 'DRAFT' } } }), tx.journal.count({ where: { clientId: row.id } })]);
+    return inv || jnl ? `This client has ${inv} issued/paid/voided invoice(s) and ${jnl} ledger journal(s). Those are accounting and tax records and are never erased, so this client cannot be deleted permanently — move it to the recycle bin instead (it disappears from every list).` : null;
+  },
+};
+
+/** Sign a set of users out everywhere and disable them. */
+async function disableUsers(tx: any, ids: number[]) {
+  if (!ids.length) return;
+  await tx.user.updateMany({ where: { id: { in: ids } }, data: { active: false, sessionVersion: { increment: 1 } } });
+  await tx.refreshToken.updateMany({ where: { userId: { in: ids }, revokedAt: null }, data: { revokedAt: new Date() } });
+}
+
+/**
+ * Connected records handled automatically.
+ *  - archive: runs when a record goes to the recycle bin; what it returns is stored in the
+ *    audit entry so that restore can undo exactly that (e.g. re-enable the same portal users).
+ *  - restore: undoes the archive side effects.
+ *  - purge: runs just before a permanent delete and removes the record's own activity
+ *    (calls, emails, trials …) that the database would otherwise leave orphaned or block on.
+ * Everything else follows the database rules: dependent details cascade, optional links are cleared.
+ * Returned `userIds` are signed out of the in-memory session cache after the transaction.
+ */
+type Effects = { removed?: string[]; disabledUsers?: number[] };
+const CONNECTED: Record<string, {
+  archive?: (tx: any, row: Record<string, any>) => Promise<Effects>;
+  restore?: (tx: any, row: Record<string, any>, archived: Effects) => Promise<void>;
+  purge?: (tx: any, row: Record<string, any>) => Promise<Effects>;
+}> = {
+  clients: {
+    // Portal logins of a binned or deleted client stop working at once.
+    archive: async (tx, row) => {
+      const users = (await tx.user.findMany({ where: { clientId: row.id, kind: 'CLIENT', active: true }, select: { id: true } })).map((x: { id: number }) => x.id);
+      await disableUsers(tx, users);
+      return { disabledUsers: users, removed: users.length ? [`${users.length} client portal login(s) disabled`] : [] };
+    },
+    restore: async (tx, _row, archived) => {
+      if (archived.disabledUsers?.length) await tx.user.updateMany({ where: { id: { in: archived.disabledUsers } }, data: { active: true } });
+    },
+    purge: async (tx, row) => {
+      const users = (await tx.user.findMany({ where: { clientId: row.id, kind: 'CLIENT' }, select: { id: true } })).map((x: { id: number }) => x.id);
+      await disableUsers(tx, users);
+      const drafts = await tx.invoice.deleteMany({ where: { clientId: row.id, status: 'DRAFT' } }); // items cascade
+      const removed = [...(users.length ? [`${users.length} client portal login(s) disabled`] : []), ...(drafts.count ? [`${drafts.count} draft invoice(s)`] : [])];
+      return { disabledUsers: users, removed };
+    },
+  },
+  leads: {
+    purge: async (tx, row) => {
+      const removed: string[] = [];
+      const trials = await tx.trialEnrollment.findMany({ where: { leadId: row.id }, select: { id: true } });
+      if (trials.length) {
+        await tx.fileObject.updateMany({ where: { entityType: 'trial', entityId: { in: trials.map((x: { id: number }) => x.id) }, deletedAt: null }, data: { deletedAt: new Date() } });
+        await tx.trialEnrollment.deleteMany({ where: { leadId: row.id } }); // milestones cascade
+        removed.push(`${trials.length} trial record(s)`);
+      }
+      const emails = await tx.leadEmailActivity.findMany({ where: { leadId: row.id }, select: { id: true } });
+      if (emails.length) {
+        await tx.fileObject.updateMany({ where: { entityType: 'email_activity', entityId: { in: emails.map((x: { id: number }) => x.id) }, deletedAt: null }, data: { deletedAt: new Date() } });
+        await tx.leadEmailActivity.deleteMany({ where: { leadId: row.id } });
+        removed.push(`${emails.length} email record(s)`);
+      }
+      const calls = await tx.salesCall.deleteMany({ where: { leadId: row.id } });
+      if (calls.count) removed.push(`${calls.count} call record(s)`);
+      // Meetings that belong only to this lead go with it; meetings shared with a client stay.
+      const meetings = await tx.meeting.deleteMany({ where: { leadId: row.id, clientId: null } });
+      if (meetings.count) removed.push(`${meetings.count} meeting(s)`);
+      return { removed };
+    },
+  },
+  projects: {
+    purge: async (tx, row) => {
+      // Tasks cascade in the database; their files and timeline entries go too.
+      const tasks = (await tx.task.findMany({ where: { projectId: row.id }, select: { id: true } })).map((x: { id: number }) => x.id);
+      if (tasks.length) {
+        await tx.fileObject.updateMany({ where: { entityType: 'task', entityId: { in: tasks }, deletedAt: null }, data: { deletedAt: new Date() } });
+        await tx.activity.deleteMany({ where: { entityType: 'task', entityId: { in: tasks } } });
+      }
+      return { removed: tasks.length ? [`${tasks.length} task(s)`] : [] };
+    },
+  },
 };
 
 resourcesRouter.delete('/r/:resource/:id', route(async (req, res) => {
@@ -256,38 +339,80 @@ resourcesRouter.delete('/r/:resource/:id', route(async (req, res) => {
   const id = intParam(req.params.id);
   const idField = def.model === 'employeePrivate' ? 'employeeId' : 'id';
   const soft = !!def.softDelete && !permanent;
+  let effects: Effects = {};
+  try {
   await prisma.$transaction(async (tx) => {
     const t = (tx as unknown as Record<string, any>)[def.model];
     const before = await t.findFirst({ where: { AND: [{ [idField]: id }, adminDelete ? {} : scopeWhere(def, u, perm!)] } });
     if (!before) throw notFound();
     const blocked = await DELETE_RULES[def.key]?.(tx, before, u, !soft);
     if (blocked) throw unprocessable(blocked);
+    const already = (def.softDelete === 'archived' && before.archived) || (def.softDelete === 'active' && before.active === false);
+    if (soft && !already) effects = (await CONNECTED[def.key]?.archive?.(tx, before)) ?? {};
     if (soft && def.softDelete === 'archived') await t.update({ where: { id }, data: { archived: true } });
     else if (soft && def.softDelete === 'active') await t.update({ where: { id }, data: { active: false } });
     else if (soft && def.softDelete === 'status') await t.update({ where: { id }, data: { status: 'Inactive' } });
     else {
+      effects = (await CONNECTED[def.key]?.purge?.(tx, before)) ?? {};
       try {
         // Related rows follow the database rules: dependent details are removed, optional links are cleared,
         // and anything that must not be orphaned (e.g. a client's invoices) blocks the delete.
         await t.delete({ where: { [idField]: id } });
       } catch (e) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === 'P2003' || e.code === 'P2014')) {
+          if (def.key === 'users') throw new UserHasHistory();
           throw unprocessable(`This ${def.label.toLowerCase()} is still used by other records (for example invoices, journals or history) and cannot be removed permanently.${def.softDelete ? ' Archive it instead — it stays out of lists but keeps its history.' : ''}`);
         }
         throw e;
       }
-      if (FILE_ENTITY[def.key]) await tx.fileObject.updateMany({ where: { entityType: FILE_ENTITY[def.key], entityId: id, deletedAt: null }, data: { deletedAt: new Date() } });
+      const entity = FILE_ENTITY[def.key];
+      if (entity) {
+        // The record's files, timeline and notifications go with it (the audit log keeps a copy).
+        await tx.fileObject.updateMany({ where: { entityType: entity, entityId: id, deletedAt: null }, data: { deletedAt: new Date() } });
+        await tx.activity.deleteMany({ where: { entityType: entity, entityId: id } });
+        await tx.notification.deleteMany({ where: { entityType: entity, entityId: id } });
+      }
     }
     // A disabled user is signed out everywhere at once (a deleted one has no sessions left).
     if (def.key === 'users' && soft) {
       await tx.user.update({ where: { id }, data: { sessionVersion: { increment: 1 } } });
       await tx.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
     }
-    await audit(tx, u.id, `${def.key}.${soft ? 'archived' : 'deleted'}`, def.key, id, { snapshot: stripSecrets(before), permanent: !soft }, req.ip);
+    await audit(tx, u.id, `${def.key}.${soft ? 'archived' : 'deleted'}`, def.key, id, { snapshot: stripSecrets(before), permanent: !soft, ...effects }, req.ip);
   });
+  } catch (e) {
+    if (!(e instanceof UserHasHistory)) throw e;
+    await anonymizeUser(id, u.id, req.ip);
+  }
   if (def.key === 'users') invalidatePrincipal(id);
+  for (const uid of effects.disabledUsers ?? []) invalidatePrincipal(uid);
   res.status(204).end();
 }));
+
+/** Thrown when a user cannot be hard-deleted because their work history references them. */
+class UserHasHistory extends Error {}
+
+/**
+ * "Delete" for a user who has work history (time entries, timesheets, payroll, invoices …):
+ * the person is removed — login, name, email, MFA, avatar, preferences and sessions — while the
+ * history they created stays in the books under "Deleted user #id", so totals and audits still add up.
+ */
+async function anonymizeUser(id: number, actorId: number, ip?: string) {
+  await prisma.$transaction(async (tx) => {
+    const before = await tx.user.findUniqueOrThrow({ where: { id } });
+    await tx.refreshToken.deleteMany({ where: { userId: id } });
+    await tx.userPreference.deleteMany({ where: { userId: id } });
+    await tx.user.update({
+      where: { id },
+      data: {
+        name: `Deleted user #${id}`, email: `deleted-${id}-${Date.now()}@deleted.invalid`, passwordHash: `!${crypto.randomUUID()}`, mustResetPassword: false,
+        active: false, mfaEnabled: false, mfaSecret: null, avatarFileId: null, clientId: null, managerId: null, emailVerifiedAt: null, lastLoginAt: null, sessionVersion: { increment: 1 },
+      },
+    });
+    await tx.user.updateMany({ where: { managerId: id }, data: { managerId: null } });
+    await audit(tx, actorId, 'users.deleted', 'users', id, { snapshot: stripSecrets(before), permanent: true, anonymized: true, removed: ['personal details and login removed; work history kept as "Deleted user"'] }, ip);
+  });
+}
 
 /** Keep secrets (password hashes, tokens) out of the delete snapshot stored in the activity log. */
 const stripSecrets = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([k]) => !/password|token|secret|otp/i.test(k)));
@@ -305,6 +430,11 @@ resourcesRouter.post('/r/:resource/:id/restore', route(async (req, res) => {
     const before = await t.findFirst({ where: { AND: [{ id }, adminDelete ? {} : scopeWhere(def, u, def.permissions.delete!)] } });
     if (!before) throw notFound();
     await t.update({ where: { id }, data: def.softDelete === 'archived' ? { archived: false } : { active: true } });
+    // Undo what the archive switched off (e.g. the client's portal logins).
+    if (CONNECTED[def.key]?.restore) {
+      const last = await tx.auditLog.findFirst({ where: { entityType: def.key, entityId: String(id), action: `${def.key}.archived` }, orderBy: { createdAt: 'desc' } });
+      await CONNECTED[def.key].restore!(tx, before, (last?.details ?? {}) as Effects);
+    }
     await audit(tx, u.id, `${def.key}.restored`, def.key, id, null, req.ip);
   });
   res.json({ ok: true });
