@@ -425,7 +425,7 @@ function LeadTimeline({ leadId }: { leadId: number }) {
   return <Card title="History"><ol className="space-y-2">{q.data.data.map((a) => <li key={a.id} className="border-l-2 border-border pl-3 text-sm"><span className="text-xs text-subtle">{fmtDateTime(a.at)} · {a.user} · {a.kind}</span><p className="whitespace-pre-line">{a.body}</p></li>)}</ol></Card>;
 }
 
-function ConvertDialog({ open, onOpenChange, lead, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; lead: any; onDone: (r: { projectId: number }) => void }) {
+export function ConvertDialog({ open, onOpenChange, lead, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; lead: any; onDone: (r: { projectId: number }) => void }) {
   const templates = useQuery({ queryKey: ['templates'], queryFn: () => get<Paged<any>>('/r/project-templates'), enabled: open });
   const [f, setF] = useState({ packageId: lead.packageId as number | null, price: lead.budget ? String(Number(lead.budget)) : '', billingCycle: 'monthly', startDate: today(), projectType: 'social_media', templateId: null as number | null, managerId: null as number | null });
   const [rows, setRows] = useState([{ label: 'Advance', dueDate: today(), percent: 40 }, { label: 'Second instalment', dueDate: today(), percent: 30 }, { label: 'Final instalment', dueDate: today(), percent: 30 }]);

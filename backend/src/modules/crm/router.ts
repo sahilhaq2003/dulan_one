@@ -14,6 +14,7 @@ import { sha256, randomToken } from '../../lib/security.js';
 import { currentUser, can, assertCan, staffOnly } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { createProject } from '../projects/service.js';
+import { notifyConverted } from '../pipeline/router.js';
 
 export const crmRouter = Router();
 crmRouter.use(['/sales', '/subscriptions', '/packages', '/clients'], staffOnly);
@@ -118,12 +119,14 @@ crmRouter.post('/sales/leads/:id/convert', route(async (req, res) => {
       scheduleId = s.id;
     }
     await tx.salesDeal.create({ data: { title: `${lead.name} — won`, leadId: lead.id, clientId, ownerUserId: lead.ownerId ?? u.id, projectId: project.id, value: b.dealValue ?? b.price, probability: 100, status: 'Won', closedAt: new Date() } });
-    await tx.lead.update({ where: { id: lead.id }, data: { stageId: wonStage?.id ?? stageId('won'), clientId } });
+    await tx.lead.update({ where: { id: lead.id }, data: { stageId: wonStage?.id ?? stageId('won'), clientId, winProbability: 100 } });
+    if (lead.winProbability !== 100) await tx.leadProbabilityChange.create({ data: { leadId: lead.id, fromPct: lead.winProbability, toPct: 100, reason: 'Converted: paid agreement recorded (client, package, project and billing created).', userId: u.id } });
     await activity(tx, 'lead', lead.id, u.id, `Won and converted: client #${clientId}, project ${project.referenceNo}`, 'conversion');
     await audit(tx, u.id, 'sales.converted', 'leads', lead.id, { clientId, projectId: project.id, subscriptionId: subscription?.id, scheduleId }, req.ip);
     await notify({ userIds: await financeUsers(tx), type: 'sales.won', title: `Deal won: ${lead.name}`, body: `Project ${project.referenceNo} created${scheduleId ? ' with a billing schedule' : ''}.`, entityType: 'project', entityId: project.id, link: `/projects/${project.id}` }, tx);
     return { clientId, projectId: project.id, subscriptionId: subscription?.id ?? null, billingScheduleId: scheduleId };
   }, { timeout: 60000 });
+  await notifyConverted(lead.id, u.id);
   res.status(201).json({ data: out });
 }));
 async function financeUsers(tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0]) {

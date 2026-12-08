@@ -34,13 +34,43 @@ const PROMPTS = [
   { key: 'strategy_default', name: 'Monthly strategy', purpose: 'strategy', template: 'Draft a monthly social media strategy outline (objectives, content pillars, posting rhythm, campaign ideas, KPIs to track) for this client.\n\n{{context}}' },
 ];
 
+/**
+ * One-time move to the 15-stage sales pipeline: names, order and default
+ * probabilities from DEFAULT_PIPELINE; leads in retired stages move to the
+ * replacement stage (logged) and the empty retired stages are removed.
+ */
+async function syncPipelineV2(): Promise<void> {
+  const key = 'seed.pipeline.v2';
+  if (await prisma.setting.findUnique({ where: { key } })) return;
+  for (const s of DEFAULT_PIPELINE.filter((x) => !x.retired)) await prisma.pipelineStage.updateMany({ where: { key: s.key }, data: { name: s.name, position: s.position, probability: s.probability, isWon: !!s.isWon, isLost: !!s.isLost } });
+  for (const s of DEFAULT_PIPELINE.filter((x) => x.retired && x.mergeInto)) {
+    const from = await prisma.pipelineStage.findUnique({ where: { key: s.key } });
+    const to = await prisma.pipelineStage.findUnique({ where: { key: s.mergeInto! } });
+    if (!from || !to) continue;
+    const moved = await prisma.lead.findMany({ where: { stageId: from.id }, select: { id: true } });
+    await prisma.$transaction([
+      prisma.lead.updateMany({ where: { stageId: from.id }, data: { stageId: to.id } }),
+      ...moved.map((l) => prisma.activity.create({ data: { entityType: 'lead', entityId: l.id, kind: 'stage', body: `Pipeline update: stage "${from.name}" was merged into "${to.name}".` } })),
+      prisma.pipelineStage.delete({ where: { id: from.id } }),
+    ]);
+    logger.info({ from: s.key, to: s.mergeInto, leads: moved.length }, 'Pipeline stage merged');
+  }
+  await prisma.setting.create({ data: { key, value: new Date().toISOString() } });
+}
+
 export async function seed(): Promise<void> {
   for (const [i, r] of DEFAULT_ROLES.entries()) {
     const role = await prisma.role.upsert({ where: { key: r.key }, create: { id: i + 1, key: r.key, name: r.name, isSystem: true }, update: {} });
     // Only fill grants for roles that have none (admins' later edits are preserved).
     if (!(await prisma.rolePermission.count({ where: { roleId: role.id } }))) await prisma.rolePermission.createMany({ data: expandGrants(r).map((g) => ({ roleId: role.id, ...g })) });
   }
-  for (const [i, s] of DEFAULT_PIPELINE.entries()) await prisma.pipelineStage.upsert({ where: { key: s.key }, create: { id: i + 1, key: s.key, name: s.name, position: i + 1, probability: s.probability, isWon: !!s.isWon, isLost: !!s.isLost }, update: {} });
+  for (const [i, s] of DEFAULT_PIPELINE.entries()) {
+    if (s.retired || (await prisma.pipelineStage.findUnique({ where: { key: s.key } }))) continue;
+    // Deterministic id when free (legacy migration relies on it); otherwise let the database choose.
+    const idFree = !(await prisma.pipelineStage.findUnique({ where: { id: i + 1 } }));
+    await prisma.pipelineStage.create({ data: { ...(idFree ? { id: i + 1 } : {}), key: s.key, name: s.name, position: s.position, probability: s.probability, isWon: !!s.isWon, isLost: !!s.isLost } });
+  }
+  await syncPipelineV2();
   for (const [i, c] of DEFAULT_CONTENT_TYPES.entries()) await prisma.contentType.upsert({ where: { key: c.key }, create: { id: i + 1, key: c.key, name: c.name, defaultHours: String(c.hours) }, update: {} });
   for (const [i, n] of DEFAULT_SERVICE_CATEGORIES.entries()) await prisma.serviceCategory.upsert({ where: { name: n }, create: { id: i + 1, name: n, position: i + 1 }, update: {} });
   for (const [wi, w] of DEFAULT_WORKFLOWS.entries()) {

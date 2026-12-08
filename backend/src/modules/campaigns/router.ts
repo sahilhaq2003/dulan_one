@@ -38,8 +38,8 @@ const LEAD_SELECT = {
 
 /** Pipeline stage that mirrors a campaign status, so the Sales Pipeline board stays consistent. */
 const STAGE_FOR_STATUS: Record<string, string> = {
-  New: 'new', 'Contact requested': 'contacted', 'Information sent': 'contacted', 'Call booked': 'meeting', Qualified: 'qualification',
-  'Awaiting agreement / payment': 'proposal', 'Ready to start': 'negotiation', 'Trial enrolled': 'negotiation', Won: 'won', 'Not interested': 'lost', Disqualified: 'lost',
+  New: 'new', 'Contact requested': 'contacted', 'Information sent': 'awaiting_response', 'Call booked': 'meeting', Qualified: 'interested',
+  'Awaiting agreement / payment': 'agreement_pending', 'Ready to start': 'free_trial', 'Trial enrolled': 'free_trial', Won: 'won', 'Not interested': 'not_interested', Disqualified: 'lost',
 };
 async function stageFor(tx: Prisma.TransactionClient, status: string): Promise<number | undefined> {
   const key = STAGE_FOR_STATUS[status];
@@ -376,7 +376,7 @@ campaignsRouter.post('/campaign-leads/:id/status', route(async (req, res) => {
     const data: Prisma.LeadUpdateInput = { campaignStatus: b.status, statusReason: b.reason ?? null };
     const sid = await stageFor(tx, b.status);
     if (sid) data.stage = { connect: { id: sid } };
-    if (STAGE_FOR_STATUS[b.status] === 'lost') { data.lostReason = b.reason; data.lostAt = dateOnly(todayLocal()); data.nextFollowUpAt = null; }
+    if (['lost', 'not_interested'].includes(STAGE_FOR_STATUS[b.status] ?? '')) { data.lostReason = b.reason; data.lostAt = dateOnly(todayLocal()); data.nextFollowUpAt = null; }
     if (CLOSED_LEAD_STATUSES.includes(from) && !CLOSED_LEAD_STATUSES.includes(b.status)) { data.lostReason = null; data.lostAt = null; }
     const r = await tx.lead.update({ where: { id: lead.id }, data });
     await activity(tx, 'lead', lead.id, u.id, `Campaign status: ${from} → ${b.status}${b.reason ? ` — ${b.reason}` : ''}`, 'stage');

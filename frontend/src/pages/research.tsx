@@ -1,83 +1,145 @@
 /**
- * Lead research workspace (Lead Research Executive) — the in-system version
- * of the "Lead research & communication tracker". Researchers see only their
- * own research. Submit → manager/admin approval → the lead is created
- * automatically and handed over; communication history and evidence stay
- * with the research and are mirrored to the lead timeline.
+ * Lead research → initial email → recommended method → submit for approval.
+ * Approvers (role permission `leads.approve`) approve / reject / request
+ * corrections; approval creates the pipeline lead automatically.
  */
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, Download, FileSearch, Paperclip, Pencil, Plus, Printer, Search, Send, ShieldCheck, Target, Trash2, TrendingUp, Upload, XCircle } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Download, FileSearch, Mail, Paperclip, Pencil, Phone, Plus, Search, Send, ShieldCheck, Trash2, Upload, XCircle } from 'lucide-react';
+import { RESEARCH_SERVICES, EMAIL_REPLY_STATUSES } from '@dulan/domain';
 import { api, get, post, put, del, download, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, Textarea, statusTone } from '@/components/ui';
+import { Badge, Button, Confirm, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, Textarea, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { cn, fmtDate, fmtDateTime, toLocalInput, fromLocalInput } from '@/lib/utils';
+import { ProbabilityInput } from './leadProfile';
 
 const errMsg = (e: unknown) => (e instanceof ApiError && (e.details as { missing?: string[] })?.missing ? `Complete before submitting: ${(e.details as { missing: string[] }).missing.join(' · ')}` : (e as Error).message);
+const STATUS_TONE = (s: string) => (s === 'Pending Approval' || s === 'Corrections Requested' ? 'warning' : statusTone(s));
 const STATUS_HELP: Record<string, string> = {
-  Draft: 'Complete the research and submit it for approval.',
-  Submitted: 'Waiting for a manager or administrator to approve. The lead is created automatically on approval.',
-  'Changes requested': 'Your manager asked for changes — update the research and submit again.',
-  Approved: 'Approved — the lead is in DP ONE. Log every message and reply below.',
-  Rejected: 'Rejected — no outreach for this business.',
+  Draft: 'Research the business, send and record the introductory email, choose the recommended communication method, then submit for approval.',
+  'Pending Approval': 'Waiting for an approver. The lead is created in the sales pipeline automatically when it is approved.',
+  'Corrections Requested': 'An approver asked for corrections — update the research and submit again.',
+  Approved: 'Approved — the lead is in the sales pipeline and assigned.',
+  Rejected: 'Rejected — no further outreach for this business.',
 };
+const METHOD_LABEL: Record<string, string> = { email: 'Continue email communication (Lead Research Team)', outbound: 'Forward to Outbound Team (telephone)' };
 
-/* ------------------------------------------------------------------ dashboard */
+/* ------------------------------------------------------------------ guide */
+
+const GUIDE_STEPS: { title: string; text: string }[] = [
+  { title: 'Create a research record', text: 'Click “Create new lead”. One record per business — the system warns you if the business already exists in DP ONE.' },
+  { title: 'Business information', text: 'Enter the company, industry, contact person and how to reach them (email plus phone or WhatsApp), with the website and social links you checked.' },
+  { title: 'Business research', text: 'Describe the business, its current digital presence, the problems you observed, the opportunities, competitors and your verified findings. Tick the services that fit and set the priority.' },
+  { title: 'Send & record the introductory email', text: 'Send the email from your mailbox, then record it: recipient, subject, full text, time and attachments. No reply yet? Choose “Awaiting Response” — a reply is not required to submit.' },
+  { title: 'Recommend the communication method', text: 'Option A keeps the lead with the Lead Research Team by email; Option B forwards it to the Outbound Team for phone calls. Explain why — the approver makes the final decision.' },
+  { title: 'Submit for approval', text: 'The approvers are notified. They approve, reject or request corrections. On approval the lead is created in the sales pipeline automatically and assigned — nothing is typed twice.' },
+  { title: 'After approval', text: 'If the lead is assigned to you for email communication, manage it under “My Leads”: record every email and reply, update the follow-up date and the conversion probability.' },
+];
+const STATUS_GUIDE: [string, string][] = [
+  ['Draft', 'Still being researched — only you can see and edit it.'],
+  ['Pending Approval', 'Submitted and locked while an approver reviews it.'],
+  ['Corrections Requested', 'Returned to you with notes — fix and submit again.'],
+  ['Approved', 'Lead created in the sales pipeline and assigned.'],
+  ['Rejected', 'Not suitable — the reason is shown on the record.'],
+];
+
+export function ResearchGuide() {
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem('researchGuide') !== 'closed'; } catch { return true; } });
+  const toggle = () => { const n = !open; setOpen(n); try { localStorage.setItem('researchGuide', n ? 'open' : 'closed'); } catch { /* storage unavailable */ } };
+  return (
+    <section className="rounded-lg border border-primary/25 bg-primary/[0.04]">
+      <button type="button" onClick={toggle} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left">
+        <span className="flex items-center gap-2 text-sm font-semibold"><BookOpen className="h-4 w-4 text-primary" />How lead research works</span>
+        <span className="flex items-center gap-1 text-xs text-primary">{open ? 'Hide guide' : 'Show guide'}<ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} /></span>
+      </button>
+      {open && (
+        <div className="grid gap-4 border-t border-primary/15 p-4 lg:grid-cols-3">
+          <ol className="space-y-3 lg:col-span-2">{GUIDE_STEPS.map((g, i) => (
+            <li key={g.title} className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-fg">{i + 1}</span><span><span className="block text-sm font-medium">{g.title}</span><span className="block text-xs leading-relaxed text-subtle">{g.text}</span></span></li>
+          ))}</ol>
+          <div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-subtle">What the statuses mean</p>
+            <ul className="space-y-2">{STATUS_GUIDE.map(([st, text]) => <li key={st} className="text-xs"><Badge tone={STATUS_TONE(st)}>{st}</Badge><span className="mt-0.5 block text-subtle">{text}</span></li>)}</ul>
+            <p className="mt-3 rounded-md bg-surface p-2 text-xs text-subtle"><b className="text-fg">Good research</b> is specific and verifiable: what you saw, where, and when. Never invent contact details or claims, and stop contacting anyone who opts out.</p>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ------------------------------------------------------------------ list / dashboard */
 
 export function ResearchHome({ embedded }: { embedded?: boolean }) {
   const { me } = useAuth();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
   const scope = sp.get('scope') === 'all' ? 'all' : 'mine';
-  const [status, setStatus] = useState(sp.get('status') ?? '');
+  const status = sp.get('status') ?? '';
   const [q, setQ] = useState('');
-  const list = useQuery({ queryKey: ['research', scope, status, q], queryFn: () => get<{ data: any[]; metrics: any; reviewer: boolean; pendingApproval?: number }>('/research', { scope, status, q }) });
+  const [page, setPage] = useState(1);
+  const list = useQuery({ queryKey: ['research', scope, status, q, page], queryFn: () => get<{ data: any[]; counts: Record<string, number>; approver: boolean; reviewer: boolean; total: number; pages: number }>('/research', { scope, status, q, page }) });
   const [busy, setBusy] = useState(false);
   const d = list.data;
+  const setFilter = (next: Record<string, string>) => { setPage(1); setSp({ ...Object.fromEntries(sp), ...next }, { replace: true }); };
   const create = async () => { setBusy(true); try { const r = await post<{ data: { id: number } }>('/research', {}); nav(`/research/${r.data.id}`); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); } };
-  const greeting = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';
+  const c = d?.counts ?? {};
+  const hour = new Date().getHours();
   return (
     <div className="space-y-4">
-      <PageHeader title={embedded ? `${greeting}, ${me?.name.split(' ')[0] ?? ''}` : 'Lead research'} description={embedded ? 'Your research workspace — find suitable businesses, record evidence, submit for approval and track outreach.' : 'Research businesses, record the evidence, and submit for approval — the lead is created automatically when a manager approves.'}
-        actions={<Button loading={busy} onClick={create}><Plus className="h-4 w-4" />New research</Button>} />
+      <PageHeader title={embedded ? `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, ${me?.name.split(' ')[0] ?? ''}` : 'Lead research'}
+        description="Research potential customers, record the introductory email and replies, recommend the communication method and submit for approval."
+        actions={<Button loading={busy} onClick={create}><Plus className="h-4 w-4" />Create new lead</Button>} />
+      <ResearchGuide />
       {d?.reviewer && (
         <div className="flex flex-wrap gap-2">
-          {[{ v: 'mine', l: 'My research' }, { v: 'all', l: 'All research' }].map((t) => <Button key={t.v} size="sm" variant={scope === t.v && status !== 'Submitted' ? 'primary' : 'outline'} onClick={() => { setStatus(''); setSp({ scope: t.v }, { replace: true }); }}>{t.l}</Button>)}
-          <Button size="sm" variant={status === 'Submitted' && scope === 'all' ? 'primary' : 'outline'} onClick={() => { setStatus('Submitted'); setSp({ scope: 'all', status: 'Submitted' }, { replace: true }); }}><ShieldCheck className="h-4 w-4" />Awaiting approval{d.pendingApproval ? <Badge tone="warning" className="ml-1">{d.pendingApproval}</Badge> : null}</Button>
+          <Button size="sm" variant={scope === 'mine' ? 'primary' : 'outline'} onClick={() => setSp({ scope: 'mine' }, { replace: true })}>My research</Button>
+          <Button size="sm" variant={scope === 'all' && !status ? 'primary' : 'outline'} onClick={() => setSp({ scope: 'all' }, { replace: true })}>All research</Button>
+          <Button size="sm" variant={scope === 'all' && status === 'Pending Approval' ? 'primary' : 'outline'} onClick={() => setSp({ scope: 'all', status: 'Pending Approval' }, { replace: true })}><ShieldCheck className="h-4 w-4" />Pending approval</Button>
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label={scope === 'all' ? 'Research records' : 'My research'} value={d?.metrics.total ?? '—'} icon={<FileSearch />} />
-        <Kpi label="Contacted leads" value={d?.metrics.contacted ?? '—'} icon={<Send />} info="Has sent or received communication, or a contacted / replied / meeting / converted status." />
-        <Kpi label="Converted leads" value={d?.metrics.converted ?? '—'} tone="success" icon={<Target />} info="Marked Converted only after the paid agreement is confirmed." />
-        <Kpi label="Actual conversion rate" value={d?.metrics.rate != null ? `${d.metrics.rate}%` : '—'} icon={<TrendingUp />} info="Converted ÷ contacted × 100. Not a forecast." />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Kpi label="Drafts" value={c.Draft ?? 0} info="Research you have started but not yet submitted." icon={<Pencil />} onClick={() => setFilter({ status: 'Draft' })} />
+        <Kpi label="Pending approval" value={c['Pending Approval'] ?? 0} info="Submitted and waiting for an approver’s decision." tone={c['Pending Approval'] ? 'warning' : undefined} icon={<ShieldCheck />} onClick={() => setFilter({ status: 'Pending Approval' })} />
+        <Kpi label="Corrections requested" value={c['Corrections Requested'] ?? 0} info="Returned by an approver — open it, read the note and resubmit." tone={c['Corrections Requested'] ? 'warning' : undefined} icon={<AlertTriangle />} onClick={() => setFilter({ status: 'Corrections Requested' })} />
+        <Kpi label="Approved" value={c.Approved ?? 0} info="Approved and created as a lead in the sales pipeline." tone="success" icon={<CheckCircle2 />} onClick={() => setFilter({ status: 'Approved' })} />
+        <Kpi label="Rejected" value={c.Rejected ?? 0} info="Not taken forward — the reason is on the record." icon={<XCircle />} onClick={() => setFilter({ status: 'Rejected' })} />
       </div>
       <div className="flex flex-col gap-2 sm:flex-row">
-        <div className="relative sm:w-72"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-subtle" /><Input className="pl-8" placeholder="Search business, industry, town…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <Select className="sm:w-56" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{['Draft', 'Submitted', 'Changes requested', 'Approved', 'Rejected'].map((s) => <option key={s}>{s}</option>)}</Select>
+        <div className="relative sm:w-80"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-subtle" /><Input className="pl-8" placeholder="Search company, contact, email, phone…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
+        <Select className="sm:w-56" aria-label="Status" value={status} onChange={(e) => setFilter({ status: e.target.value })}><option value="">All statuses</option>{['Draft', 'Pending Approval', 'Corrections Requested', 'Approved', 'Rejected'].map((s) => <option key={s}>{s}</option>)}</Select>
       </div>
       {list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : list.isLoading ? <Skeleton className="h-48" /> : !d?.data.length ? (
-        <EmptyState icon={<FileSearch className="h-8 w-8" />} title={status ? 'Nothing here' : 'No research yet'} body={status ? 'Try another filter.' : 'Start with “New research” — one record per business.'} />
+        <EmptyState icon={<FileSearch className="h-8 w-8" />} title={status || q ? 'Nothing matches' : 'No research yet'} body={status || q ? 'Try other filters.' : 'Use “Create new lead” — one record per business.'} />
       ) : (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-          {d.data.map((r) => (
-            <Link key={r.id} to={`/research/${r.id}`} className="group flex flex-col rounded-lg border border-border bg-surface p-3.5 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0"><p className="truncate font-medium group-hover:text-primary">{r.name}</p><p className="truncate text-xs text-subtle">{[r.industry, r.location].filter(Boolean).join(' · ') || 'No details yet'}</p></div>
-                <Badge tone={statusTone(r.status === 'Submitted' ? 'pending' : r.status)}>{r.status === 'Submitted' ? 'Awaiting approval' : r.status}</Badge>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
-                {r.priority !== 'Not assessed' && <Badge tone={r.priority === 'High' ? 'danger' : r.priority === 'Medium' ? 'warning' : 'neutral'}>{r.priority}</Badge>}
-                {r.status === 'Approved' && <Badge tone="primary">{r.trackerStatus}</Badge>}
-                {r.lead && <span className="text-subtle">Lead {r.lead.referenceNo}</span>}
-              </div>
-              <p className="mt-auto pt-2 text-[11px] text-subtle">{r.referenceNo}{scope === 'all' && r.researcher ? ` · ${r.researcher}` : ''} · {r.sent} sent · {r.replies} replies{r.followUpDate ? ` · follow-up ${fmtDate(r.followUpDate)}` : ''}</p>
+        <>
+          <div className="hidden overflow-x-auto rounded-lg border border-border bg-surface md:block">
+            <table className="w-full text-sm">
+              <thead className="border-b border-border bg-muted/50 text-xs text-subtle"><tr>{['Company', 'Status', 'Priority', 'Method', 'Emails', scope === 'all' ? 'Researcher' : 'Updated', 'Lead'].map((h) => <th key={h} className="px-3 py-2 text-left font-medium">{h}</th>)}</tr></thead>
+              <tbody>{d.data.map((r) => (
+                <tr key={r.id} className="cursor-pointer border-b border-border last:border-0 hover:bg-muted/40" onClick={() => nav(`/research/${r.id}`)}>
+                  <td className="px-3 py-2.5"><p className="font-medium">{r.companyName}</p><p className="text-xs text-subtle">{r.referenceNo} · {[r.industry, r.contactPerson].filter(Boolean).join(' · ')}</p></td>
+                  <td className="px-3 py-2.5"><Badge tone={STATUS_TONE(r.status)}>{r.status}</Badge></td>
+                  <td className="px-3 py-2.5"><Badge tone={r.priority === 'High' ? 'danger' : r.priority === 'Medium' ? 'warning' : 'neutral'}>{r.priority}</Badge></td>
+                  <td className="px-3 py-2.5 text-xs">{(r.finalMethod ?? r.recommendedMethod) === 'email' ? <span className="inline-flex items-center gap-1"><Mail className="h-3.5 w-3.5" />Email</span> : (r.finalMethod ?? r.recommendedMethod) === 'outbound' ? <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5" />Outbound</span> : '—'}{r.finalMethod && <span className="block text-subtle">final</span>}</td>
+                  <td className="px-3 py-2.5 tabular">{r.emails}</td>
+                  <td className="px-3 py-2.5 text-xs">{scope === 'all' ? r.researcher : fmtDate(r.updatedAt)}</td>
+                  <td className="px-3 py-2.5 text-xs">{r.lead ? <span>{r.lead.referenceNo}<span className="block text-subtle">{r.assignedTo}</span></span> : '—'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <div className="space-y-2 md:hidden">{d.data.map((r) => (
+            <Link key={r.id} to={`/research/${r.id}`} className="block rounded-lg border border-border bg-surface p-3 text-sm">
+              <div className="flex items-start justify-between gap-2"><p className="font-medium">{r.companyName}</p><Badge tone={STATUS_TONE(r.status)}>{r.status}</Badge></div>
+              <p className="mt-0.5 text-xs text-subtle">{r.referenceNo} · {r.priority} · {r.emails} email(s){r.lead ? ` · ${r.lead.referenceNo}` : ''}</p>
             </Link>
-          ))}
-        </div>
+          ))}</div>
+          {d.pages > 1 && <div className="flex items-center justify-end gap-2 text-sm"><Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button><span className="text-subtle">Page {page} of {d.pages}</span><Button size="sm" variant="outline" disabled={page >= d.pages} onClick={() => setPage(page + 1)}>Next</Button></div>}
+        </>
       )}
     </div>
   );
@@ -86,246 +148,260 @@ export function ResearchHome({ embedded }: { embedded?: boolean }) {
 /* ------------------------------------------------------------------ form */
 
 type F = Record<string, any>;
-const FIELD_KEYS = ['campaignId', 'name', 'industry', 'location', 'phone', 'email', 'decisionMaker', 'website', 'maps', 'social', 'linkedin', 'chosen', 'gap', 'solution', 'whyWorks', 'priority', 'priorityReason', 'conversionEstimate', 'conversionBasis', 'services', 'outboundChannel', 'outboundTarget', 'outboundApproach', 'openingMessage', 'keyPoints', 'handoverTo', 'handoverUserId', 'trackerStatus', 'followUpDate', 'nextAction', 'sources'] as const;
-const pick = (r: F): F => Object.fromEntries(FIELD_KEYS.map((k) => [k, r[k] ?? (k === 'services' ? [] : k === 'campaignId' || k === 'handoverUserId' || k === 'conversionEstimate' ? null : '')]));
+const KEYS = ['companyName', 'industry', 'businessType', 'address', 'contactPerson', 'designation', 'phone', 'whatsapp', 'email', 'website', 'facebook', 'instagram', 'linkedin', 'description', 'digitalPresence', 'problems', 'opportunities', 'competitors', 'findings', 'services', 'priority', 'recommendedMethod', 'methodReason', 'campaignId'] as const;
+const pick = (r: F): F => Object.fromEntries(KEYS.map((k) => [k, r[k] ?? (k === 'services' ? [] : k === 'campaignId' || k === 'recommendedMethod' ? null : '')]));
 
-function Section({ n, title, hint, children }: { n: string; title: string; hint?: string; children: ReactNode }) {
+function Section({ title, step, children, defaultOpen = true, done, guide }: { title: string; step: string; children: ReactNode; defaultOpen?: boolean; done?: boolean; guide?: string }) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
-    <section className="rounded-lg border border-border bg-surface p-4 print:break-inside-avoid print:border-0 print:p-0">
-      <h2 className="text-base font-semibold text-fg"><span className="text-primary">{n} /</span> {title}</h2>
-      {hint && <p className="mt-0.5 text-xs text-subtle">{hint}</p>}
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">{children}</div>
+    <section className="rounded-lg border border-border bg-surface">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left">
+        <span className="flex items-center gap-2 text-base font-semibold"><span className={cn('flex h-6 w-6 items-center justify-center rounded-full text-xs', done ? 'bg-success text-white' : 'bg-primary/10 text-primary')}>{done ? '✓' : step}</span>{title}</span>
+        <ChevronDown className={cn('h-4 w-4 text-subtle transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && <div className="border-t border-border p-4">{guide && <p className="mb-4 flex gap-2 rounded-md bg-muted/50 p-2.5 text-xs leading-relaxed text-subtle"><BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" /><span>{guide}</span></p>}{children}</div>}
     </section>
   );
 }
-const Wide = ({ children }: { children: ReactNode }) => <div className="sm:col-span-2">{children}</div>;
 
 export function ResearchForm() {
   const { id } = useParams();
   const nav = useNavigate();
-  const { me } = useAuth();
   const q = useQuery({ queryKey: ['research', 'detail', id], queryFn: () => get<{ data: any }>(`/research/${id}`) });
   const r = q.data?.data;
   const [f, setF] = useState<F | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [review, setReview] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (r && !dirty) setF(pick(r)); }, [r]); // eslint-disable-line react-hooks/exhaustive-deps
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
-  if (!r || !f) return <div className="space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-64" /><Skeleton className="h-64" /></div>;
+  if (!r || !f) return <div className="space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-64" /></div>;
   const ro = !r.can.edit;
-  const trackingEditable = r.can.edit || (r.status === 'Approved' && r.researcherId === me?.id);
   const set = (k: string, v: unknown) => { setF((x) => ({ ...x!, [k]: v })); setDirty(true); };
-  const T = (k: string, label: string, opts: { area?: boolean; placeholder?: string; required?: boolean; help?: string; type?: string; editable?: boolean } = {}) => (
-    <Field label={label} required={opts.required} help={opts.help}>
-      {opts.area
-        ? <Textarea value={f[k] ?? ''} disabled={opts.editable ? !trackingEditable : ro} placeholder={opts.placeholder} onChange={(e) => set(k, e.target.value)} className="min-h-[72px]" />
-        : <Input type={opts.type ?? 'text'} value={f[k] ?? ''} disabled={opts.editable ? !trackingEditable : ro} placeholder={opts.placeholder} onChange={(e) => set(k, e.target.value)} />}
-    </Field>
+  const T = (k: string, label: string, o: { area?: boolean; type?: string; required?: boolean; placeholder?: string; help?: string; wide?: boolean } = {}) => (
+    <div className={o.wide ? 'sm:col-span-2' : undefined}>
+      <Field label={label} required={o.required} help={o.help}>
+        {o.area ? <Textarea value={f[k] ?? ''} disabled={ro} placeholder={o.placeholder} onChange={(e) => set(k, e.target.value)} className="min-h-[80px]" />
+          : <Input type={o.type ?? 'text'} value={f[k] ?? ''} disabled={ro} placeholder={o.placeholder} onChange={(e) => set(k, e.target.value)} />}
+      </Field>
+    </div>
   );
   async function save(quiet = false) {
-    const body: F = { ...f };
-    if (!r.can.edit) for (const k of Object.keys(body)) if (!['trackerStatus', 'followUpDate', 'nextAction'].includes(k)) delete body[k];
-    body.conversionEstimate = body.conversionEstimate === '' || body.conversionEstimate == null ? null : Number(body.conversionEstimate);
-    if (body.followUpDate === '') body.followUpDate = null;
-    if (body.name !== undefined && !String(body.name).trim()) body.name = 'Untitled research';
+    const body: F = { ...f, campaignId: f?.campaignId ?? null };
+    for (const k of Object.keys(body)) if (typeof body[k] === 'string' && body[k] === '' && k !== 'companyName') body[k] = null;
+    if (!String(body.companyName ?? '').trim()) body.companyName = 'New research';
     await put(`/research/${r.id}`, body);
     setDirty(false);
     if (!quiet) toast.success('Saved');
-    await q.refetch();
   }
   const run = async (fn: () => Promise<unknown>, ok: string) => { setBusy(true); try { await fn(); toast.success(ok); setDirty(false); await q.refetch(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); } };
+  async function uploadAttachments(list: FileList | null) {
+    if (!list?.length) return;
+    const fd = new FormData(); fd.set('entityType', 'lead_research'); fd.set('entityId', String(r.id)); Array.from(list).forEach((x) => fd.append('files', x));
+    await run(() => api('/files', { method: 'POST', body: fd }), 'Attachment uploaded');
+    if (fileRef.current) fileRef.current.value = '';
+  }
+  const businessDone = !!(f.companyName && f.companyName !== 'New research' && f.industry && f.contactPerson && f.email && (f.phone || f.whatsapp));
+  const researchDone = !!(f.description && f.problems && f.findings && f.services?.length);
   return (
-    <div className="space-y-4 print:space-y-2">
+    <div className="space-y-4">
       <PageHeader
-        breadcrumbs={<Link to="/research" className="text-xs text-subtle hover:text-primary print:hidden">Lead research</Link>}
-        title={<span className="flex flex-wrap items-center gap-2">{r.name}<Badge tone={statusTone(r.status === 'Submitted' ? 'pending' : r.status)}>{r.status === 'Submitted' ? 'Awaiting approval' : r.status}</Badge></span>}
-        description={`${r.referenceNo} · researcher ${r.researcherName ?? '—'} · started ${fmtDate(r.createdAt)}${r.submittedAt ? ` · submitted ${fmtDate(r.submittedAt)}` : ''}`}
-        actions={<div className="flex flex-wrap gap-2 print:hidden">
-          <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="h-4 w-4" />Print / PDF</Button>
-          {r.can.remove && <Button variant="outline" size="sm" onClick={() => run(async () => { await del(`/research/${r.id}`); nav('/research'); }, 'Draft deleted')}><Trash2 className="h-4 w-4" />Delete draft</Button>}
-          {(r.can.edit || trackingEditable) && <Button variant="outline" size="sm" loading={busy} disabled={!dirty} onClick={() => run(() => save(true), 'Saved')}>Save</Button>}
-          {r.can.submit && <Button size="sm" loading={busy} onClick={() => run(async () => { if (dirty) await save(true); await post(`/research/${r.id}/submit`); }, 'Submitted for approval')}><Send className="h-4 w-4" />Submit for approval</Button>}
-          {r.can.review && <Button size="sm" onClick={() => setReviewOpen(true)}><ShieldCheck className="h-4 w-4" />Review</Button>}
+        breadcrumbs={<Link to="/research" className="text-xs text-subtle hover:text-primary">Lead research</Link>}
+        title={<span className="flex flex-wrap items-center gap-2">{r.companyName}<Badge tone={STATUS_TONE(r.status)}>{r.status}</Badge></span>}
+        description={`${r.referenceNo} · researcher ${r.names[r.researcherId] ?? '—'} · created ${fmtDate(r.createdAt)}${r.submittedAt ? ` · submitted ${fmtDateTime(r.submittedAt)}` : ''}`}
+        actions={<div className="flex flex-wrap gap-2">
+          {r.can.remove && <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" />Delete draft</Button>}
+          {r.can.edit && <Button variant="outline" size="sm" loading={busy} disabled={!dirty} onClick={() => run(() => save(true), 'Saved')}>Save draft</Button>}
+          {r.can.submit && <Button size="sm" loading={busy} onClick={() => run(async () => { if (dirty) await save(true); await post(`/research/${r.id}/submit`); }, 'Submitted for approval — approvers notified')}><Send className="h-4 w-4" />Submit for approval</Button>}
+          {r.can.approve && <Button size="sm" onClick={() => setReview(true)}><ShieldCheck className="h-4 w-4" />Review & decide</Button>}
+          {r.lead && <Link to={`/sales/leads/${r.lead.id}`}><Button size="sm" variant="outline">Open lead {r.lead.referenceNo}</Button></Link>}
         </div>}
       />
-      <div className={cn('flex items-start gap-2 rounded-lg border p-3 text-sm print:hidden', r.status === 'Approved' ? 'border-success/40 bg-success/5' : r.status === 'Rejected' ? 'border-danger/40 bg-danger/5' : r.status === 'Changes requested' ? 'border-warning/40 bg-warning/5' : 'border-primary/30 bg-primary/5')}>
+      <div className={cn('flex items-start gap-2 rounded-lg border p-3 text-sm', r.status === 'Approved' ? 'border-success/40 bg-success/5' : r.status === 'Rejected' ? 'border-danger/40 bg-danger/5' : r.status === 'Draft' ? 'border-primary/30 bg-primary/5' : 'border-warning/40 bg-warning/5')}>
         {r.status === 'Approved' ? <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" /> : r.status === 'Rejected' ? <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" /> : <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />}
-        <span>{STATUS_HELP[r.status]}{r.lead && <> Lead <b>{r.lead.referenceNo}</b>{r.handoverUserName ? ` · handed to ${r.handoverUserName}` : r.handoverTo === 'manager' ? ' · in the manager queue' : ''}.</>}</span>
+        <div>
+          <p>{STATUS_HELP[r.status]}</p>
+          {r.reviewNotes && r.status !== 'Approved' && <p className="mt-1"><b>{r.status === 'Rejected' ? 'Reason' : 'Approver note'}:</b> {r.reviewNotes} <span className="text-xs text-subtle">— {r.names[r.reviewedById] ?? ''} {fmtDateTime(r.reviewedAt)}</span></p>}
+          {r.status === 'Approved' && <p className="mt-1 text-xs">Approved by <b>{r.names[r.approvedById]}</b> on {fmtDateTime(r.approvedAt)} · assigned to <b>{r.names[r.assignedToId]}</b> · {METHOD_LABEL[r.finalMethod]} · {r.priority} priority · initial probability {r.initialProbability}%{r.approvalRemarks ? ` · “${r.approvalRemarks}”` : ''}</p>}
+        </div>
       </div>
-      {dirty && <p className="text-xs text-warning print:hidden">Unsaved changes</p>}
+      {(r.duplicates?.leads.length > 0 || r.duplicates?.clients.length > 0) && r.status !== 'Approved' && (
+        <div className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-sm"><p className="flex items-center gap-1.5 font-medium text-warning"><AlertTriangle className="h-4 w-4" />Possible duplicate</p>
+          <p className="mt-0.5 text-xs">{r.duplicates.leads.map((l: any) => `Lead ${l.referenceNo} “${l.name}”${l.owner ? ` (owner ${l.owner.name})` : ''}`).concat(r.duplicates.clients.map((c: any) => `Client ${c.referenceNo} “${c.name}”`)).join(' · ')}. On approval the existing lead is linked instead of creating a new one.</p></div>
+      )}
+      {dirty && <p className="text-xs text-warning">Unsaved changes</p>}
 
-      <Section n="01" title="Business & contact details">
-        {T('name', 'Business name', { required: true })}
-        {T('industry', 'Industry / category', { required: true, placeholder: 'e.g. Hardware, Tourism, Restaurant' })}
-        {T('location', 'Location / town', { required: true })}
-        {T('decisionMaker', 'Decision-maker / role')}
-        {T('phone', 'Public phone', { placeholder: '07X XXX XXXX', help: 'Phone or email is required.' })}
-        {T('email', 'Public email', { type: 'email' })}
+      <Section step="1" title="Business information" done={businessDone} guide="Who the customer is and how to reach them. Use the business’s public details only. Company, industry, contact person, email and a phone or WhatsApp number are required. The system checks for existing leads and clients with the same name, phone or email.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {T('companyName', 'Company name', { required: true })}
+          {T('industry', 'Industry', { required: true, placeholder: 'e.g. Hardware, Tourism, Retail' })}
+          {T('businessType', 'Business type', { placeholder: 'e.g. Retail shop, Hotel, Distributor' })}
+          {T('contactPerson', 'Contact person', { required: true })}
+          {T('designation', 'Designation')}
+          {T('email', 'Email address', { type: 'email', required: true })}
+          {T('phone', 'Phone number', { type: 'tel', help: 'Phone or WhatsApp is required.' })}
+          {T('whatsapp', 'WhatsApp number', { type: 'tel' })}
+          {T('address', 'Business address', { area: true, wide: true })}
+          {T('website', 'Website URL', { type: 'url', placeholder: 'https://' })}
+          {T('facebook', 'Facebook URL', { type: 'url' })}
+          {T('instagram', 'Instagram URL', { type: 'url' })}
+          {T('linkedin', 'LinkedIn URL', { type: 'url' })}
+          <Field label="Campaign (optional)"><Select value={f.campaignId ?? ''} disabled={ro} onChange={(e) => set('campaignId', e.target.value ? Number(e.target.value) : null)}><option value="">No campaign</option>{r.campaigns.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+        </div>
       </Section>
 
-      <Section n="02" title="Digital presence">
-        {T('website', 'Website URL / key finding', { area: true })}
-        {T('maps', 'Google Maps rating / reviews / link', { area: true })}
-        {T('social', 'Facebook / Instagram links & activity', { area: true })}
-        {T('linkedin', 'LinkedIn / existing system evidence', { area: true })}
-      </Section>
-
-      <Section n="03" title="Opportunity & qualification" hint="Separate evidence from assumptions. Estimated conversion likelihood is a researcher judgment, not a measured conversion rate.">
-        <Wide>{T('chosen', 'Why did you choose this business?', { area: true, required: true, placeholder: 'Industry fit, business size, growth signals or a specific opportunity.' })}</Wide>
-        <Wide>{T('gap', 'What is the problem? / observed gap and evidence', { area: true, required: true, placeholder: 'Describe what was observed, where, and what still needs confirmation.' })}</Wide>
-        <Wide>{T('solution', 'Recommended solution / requirement to confirm', { area: true, required: true, placeholder: 'Match the service to the problem, not just a generic package.' })}</Wide>
-        <Wide>{T('whyWorks', 'Why do you think our solution and outreach will work?', { area: true, placeholder: 'Expected client benefit, relevant evidence and assumptions to validate.' })}</Wide>
-        <Field label="Lead priority" required><Select value={f.priority} disabled={ro} onChange={(e) => set('priority', e.target.value)}>{['Not assessed', 'High', 'Medium', 'Low'].map((s) => <option key={s}>{s}</option>)}</Select></Field>
-        {T('priorityReason', 'Reason for priority')}
-        <Field label="Estimated chance of conversion (%) — optional" help="Leave blank if insufficient evidence."><Input type="number" min={0} max={100} step={1} value={f.conversionEstimate ?? ''} disabled={ro} onChange={(e) => set('conversionEstimate', e.target.value === '' ? null : Math.max(0, Math.min(100, Math.round(Number(e.target.value)))))} /></Field>
-        {T('conversionBasis', 'Basis for estimate / buying signals / unknowns', { area: true, placeholder: 'Need, access to decision-maker, budget and timing; mark unknowns.' })}
-        <Wide>
-          <fieldset><legend className="mb-1.5 text-xs font-medium text-subtle">Recommended services <span className="text-danger">*</span></legend>
-            <div className="flex flex-wrap gap-2">{r.options.services.map((s: string) => {
+      <Section step="2" title="Business research" done={researchDone} guide="Your evidence for why this business needs us. Separate what you verified from assumptions. Describe the problems you actually observed (e.g. no website, inactive Facebook page, poor reviews) and the opportunity. Tick every service that fits and set the priority: High = clear need and reachable decision-maker. Attach screenshots or PDFs as proof.">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {T('description', 'Business description', { area: true, required: true, wide: true })}
+          {T('digitalPresence', 'Existing digital presence', { area: true, wide: true, placeholder: 'Website, social pages, Google Maps, reviews, activity…' })}
+          {T('problems', 'Identified business problems', { area: true, required: true })}
+          {T('opportunities', 'Potential business opportunities', { area: true })}
+          {T('competitors', 'Competitor information', { area: true })}
+          {T('findings', 'Research findings', { area: true, required: true, placeholder: 'Verified observations and sources. Mark anything not verified.' })}
+          <div className="sm:col-span-2">
+            <p className="mb-1.5 text-xs font-medium text-subtle">Recommended services <span className="text-danger">*</span></p>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{RESEARCH_SERVICES.map((s) => {
               const on = (f.services ?? []).includes(s);
-              return <label key={s} className={cn('flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors', on ? 'border-primary bg-primary/5 text-primary' : 'border-border', ro && 'cursor-default opacity-70')}><input type="checkbox" checked={on} disabled={ro} onChange={() => set('services', on ? f.services.filter((x: string) => x !== s) : [...(f.services ?? []), s])} />{s}</label>;
+              return <label key={s} className={cn('flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm transition-colors', on ? 'border-primary bg-primary/5 text-primary' : 'border-border hover:bg-muted/50', ro && 'cursor-default opacity-80')}><input type="checkbox" checked={on} disabled={ro} onChange={() => set('services', on ? f.services.filter((x: string) => x !== s) : [...(f.services ?? []), s])} />{s}</label>;
             })}</div>
-          </fieldset>
-        </Wide>
+          </div>
+          <Field label="Lead priority" required><Select value={f.priority || 'Medium'} disabled={ro} onChange={(e) => set('priority', e.target.value)}>{['High', 'Medium', 'Low'].map((p) => <option key={p}>{p}</option>)}</Select></Field>
+          <div>
+            <p className="mb-1 text-xs font-medium text-subtle">Supporting attachments</p>
+            {!ro && <><input ref={fileRef} type="file" multiple className="sr-only" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" onChange={(e) => uploadAttachments(e.target.files)} /><Button type="button" size="sm" variant="outline" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" />Upload files</Button></>}
+            <div className="mt-2 flex flex-wrap gap-1.5">{r.files.map((fl: any) => <FileChip key={fl.id} f={fl} />)}{!r.files.length && <span className="text-xs text-subtle">No attachments</span>}</div>
+          </div>
+        </div>
       </Section>
 
-      <Section n="04" title="Outbound strategy & special key points" hint="Give the outbound executive a clear, personalised approach before contacting the business.">
-        <Field label="Recommended first-contact channel"><Select value={f.outboundChannel} disabled={ro} onChange={(e) => set('outboundChannel', e.target.value)}>{['Not decided', 'Email', 'LinkedIn', 'WhatsApp', 'Phone', 'Other'].map((s) => <option key={s}>{s}</option>)}</Select></Field>
-        {T('outboundTarget', 'Who to contact / role / public contact or profile', { placeholder: 'Name or role, verified business contact details, preferred person.' })}
-        <Wide>{T('outboundApproach', 'How should the outbound executive approach this lead?', { area: true, required: true, placeholder: 'First channel, value proposition, discovery question and next step.' })}</Wide>
-        <Wide>{T('openingMessage', 'Personalised opening message / call hook', { area: true, placeholder: 'A short business-specific opener; avoid unsupported claims.' })}</Wide>
-        <Wide>{T('keyPoints', 'Special key points to remember', { area: true, placeholder: 'Existing vendor, current systems, objections, budget, timing, language, restrictions or promises.' })}</Wide>
+      <Section step="3" title="Initial email communication" done={r.emails.length > 0} guide="Required before you can submit. Send the introductory email from your mailbox, then record it here exactly as sent, with the sent time and any attachment (screenshot or .eml/PDF). If the customer has not replied, keep “Awaiting Response” — a reply is not required. When a reply arrives, open the record and update the reply status, content and date. Add a new record for every further email so the full history is kept.">
+        <EmailActivities emails={r.emails} canAdd={r.can.addEmail} basePath={`/research/${r.id}/emails`} defaultRecipient={f.email} onChange={() => q.refetch()} />
       </Section>
 
-      <Section n="05" title="Handover & next action" hint="Record verified findings; mark unknowns as not verified. Outreach starts only after approval; stop on opt-out.">
-        <Field label="DP ONE lead ID"><Input value={r.lead?.referenceNo ?? 'Created automatically on approval'} disabled /></Field>
-        <Field label="Outreach approval reference"><Input value={r.approvalRef ?? (r.status === 'Submitted' ? 'Awaiting approval' : '—')} disabled /></Field>
-        <Field label="Campaign"><Select value={f.campaignId ?? ''} disabled={ro} onChange={(e) => set('campaignId', e.target.value ? Number(e.target.value) : null)}><option value="">No campaign</option>{r.campaigns.filter((c: any) => c.kind === 'industry').map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
-        <Field label="After approval, hand the lead to"><Select value={f.handoverTo} disabled={ro} onChange={(e) => set('handoverTo', e.target.value)}><option value="manager">Sales manager queue</option><option value="researcher">Me — I will contact by email / LinkedIn</option><option value="user">A specific outbound representative</option></Select></Field>
-        {f.handoverTo === 'user' && <Field label="Outbound representative" required><RefSelect resource="users" value={f.handoverUserId} onChange={(v) => set('handoverUserId', v)} disabled={ro} /></Field>}
-        <Field label="Current lead status"><Select value={f.trackerStatus} disabled={!trackingEditable} onChange={(e) => set('trackerStatus', e.target.value)}>{r.options.trackerStatuses.map((s: string) => <option key={s}>{s}</option>)}</Select></Field>
-        {T('followUpDate', 'Next follow-up date', { type: 'date', editable: true })}
-        <Wide>{T('nextAction', 'Next action / preferred channel', { area: true, editable: true })}</Wide>
-        <Wide>{T('sources', 'Key source links / verification notes', { area: true, required: true })}</Wide>
+      <Section step="4" title="Recommended communication method" done={!!f.recommendedMethod && (f.methodReason ?? '').length >= 5} guide="Your recommendation for how this customer should be handled next. Choose email if the customer is responsive by email or prefers it; choose the Outbound Team if a phone conversation is the better next step. Always explain why. The approver decides the final method and the responsible employee.">
+        <fieldset disabled={ro} className="space-y-2">
+          <legend className="sr-only">Recommended communication method</legend>
+          {(['email', 'outbound'] as const).map((m) => (
+            <label key={m} className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm transition-colors', f.recommendedMethod === m ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40')}>
+              <input type="radio" name="method" className="mt-1" checked={f.recommendedMethod === m} onChange={() => set('recommendedMethod', m)} />
+              <span><b>{m === 'email' ? 'Option A — Continue email communication' : 'Option B — Forward to Outbound Team'}</b><span className="block text-xs text-subtle">{m === 'email' ? 'The Lead Research Team keeps managing this lead by email.' : 'The Outbound Sales Team contacts the customer by telephone.'}</span></span>
+            </label>
+          ))}
+          <Field label="Reason for this recommendation" required><Textarea value={f.methodReason ?? ''} onChange={(e) => set('methodReason', e.target.value)} placeholder="e.g. Customer replied asking for a call / prefers email / decision-maker reachable by phone" /></Field>
+          <p className="text-xs text-subtle">This is a recommendation — the approver makes the final assignment.</p>
+        </fieldset>
       </Section>
 
-      <Communication r={r} refresh={() => q.refetch()} />
-      <ReviewModal open={reviewOpen} onOpenChange={setReviewOpen} r={r} onDone={() => { setReviewOpen(false); q.refetch(); }} />
-      <p className="text-center text-[11px] text-subtle">INTERNAL USE / DULAN PROGICIEL (PVT) LTD · Restrict access to authorised staff.</p>
+      <ReviewModal open={review} onOpenChange={setReview} r={r} onDone={() => { setReview(false); q.refetch(); }} />
+      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this draft?" body="The draft, its email records and attachments are deleted." danger confirmLabel="Delete" onConfirm={async () => { await del(`/research/${r.id}`); toast.success('Draft deleted'); nav('/research'); }} />
     </div>
   );
 }
 
-function ReviewModal({ open, onOpenChange, r, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; r: any; onDone: () => void }) {
-  const [notes, setNotes] = useState('');
-  const [handoverTo, setHandoverTo] = useState(r.handoverTo);
-  const [userId, setUserId] = useState<number | null>(r.handoverUserId);
-  const [campaignId, setCampaignId] = useState<number | null>(r.campaignId);
+export function FileChip({ f }: { f: { id: number; filename: string } }) {
+  return <button type="button" onClick={() => download(`/files/${f.id}/download`, undefined, true)} className="inline-flex max-w-[240px] items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"><Paperclip className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{f.filename}</span><Download className="h-3 w-3 shrink-0 text-subtle" /></button>;
+}
+
+/* ------------------------------------------------------------------ email activities (shared with the lead profile) */
+
+const emptyEmail = (recipient = '') => ({ recipient, subject: '', content: '', sentAt: toLocalInput(new Date().toISOString()), replyStatus: 'Awaiting Response', replyContent: '', replyAt: '', outcome: '', followUpDate: '', remarks: '' });
+export function EmailActivities({ emails, canAdd, basePath, defaultRecipient, onChange }: { emails: any[]; canAdd: boolean; basePath: string; defaultRecipient?: string; onChange: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState<any | null>(null);
+  const [e, setE] = useState(emptyEmail(defaultRecipient));
+  const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
-  async function decide(decision: 'approve' | 'changes' | 'reject') {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const start = (x?: any) => {
+    setEdit(x ?? null);
+    setE(x ? { recipient: x.recipient ?? '', subject: x.subject, content: x.content ?? '', sentAt: toLocalInput(x.sentAt), replyStatus: x.replyStatus, replyContent: x.replyContent ?? '', replyAt: x.replyAt ? toLocalInput(x.replyAt) : '', outcome: x.outcome ?? '', followUpDate: x.followUpDate ? String(x.followUpDate).slice(0, 10) : '', remarks: x.remarks ?? '' } : emptyEmail(defaultRecipient));
+    setFiles([]); setOpen(true);
+  };
+  async function save() {
     setBusy(true);
     try {
-      const res = await post<{ data?: { lead: { referenceNo: string }; linked: boolean } }>(`/research/${r.id}/review`, { decision, notes: notes || undefined, handoverTo, handoverUserId: handoverTo === 'user' ? userId : null, campaignId });
-      toast.success(decision === 'approve' ? `Approved — ${res.data?.linked ? 'linked to existing' : 'created'} lead ${res.data?.lead.referenceNo}` : decision === 'reject' ? 'Research rejected' : 'Changes requested');
+      const body = { ...e, sentAt: fromLocalInput(e.sentAt), replyAt: e.replyAt ? fromLocalInput(e.replyAt) : null, content: e.content || null, replyContent: e.replyContent || null, outcome: e.outcome || null, followUpDate: e.followUpDate || null, remarks: e.remarks || null };
+      const saved = edit ? await put<{ data: { id: number } }>(`${basePath}/${edit.id}`, body) : await post<{ data: { id: number } }>(basePath, body);
+      if (files.length) { const fd = new FormData(); fd.set('entityType', 'email_activity'); fd.set('entityId', String(saved.data.id)); files.forEach((x) => fd.append('files', x)); await api('/files', { method: 'POST', body: fd }); }
+      toast.success(edit ? 'Email record updated' : 'Email recorded'); setOpen(false); onChange();
+    } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="space-y-2">
+      {canAdd && <Button size="sm" onClick={() => start()}><Plus className="h-4 w-4" />Add email activity</Button>}
+      {!emails.length ? <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-subtle">No emails recorded yet.</div> : emails.map((x) => (
+        <article key={x.id} className="rounded-lg border border-border p-3 text-sm">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0"><p className="font-medium">{x.subject}</p><p className="text-xs text-subtle">To {x.recipient ?? '—'} · sent {fmtDateTime(x.sentAt)}{x.user ? ` by ${x.user}` : ''}</p></div>
+            <div className="flex shrink-0 items-center gap-1"><Badge tone={x.replyStatus === 'Replied' ? 'success' : x.replyStatus === 'Awaiting Response' ? 'warning' : 'neutral'}>{x.replyStatus}</Badge>{canAdd && <Button size="icon" variant="ghost" aria-label="Edit email record" onClick={() => start(x)}><Pencil className="h-4 w-4" /></Button>}</div>
+          </div>
+          {x.content && <p className="mt-2 whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-xs">{x.content}</p>}
+          {x.replyContent && <div className="mt-2 rounded border-l-4 border-l-success bg-success/5 p-2 text-xs"><p className="font-medium">Customer reply {x.replyAt ? `· ${fmtDateTime(x.replyAt)}` : ''}</p><p className="whitespace-pre-wrap break-words">{x.replyContent}</p></div>}
+          {(x.remarks || x.followUpDate || x.outcome) && <p className="mt-1 text-xs text-subtle">{[x.outcome && `Outcome: ${x.outcome}`, x.followUpDate && `Follow-up ${fmtDate(x.followUpDate)}`, x.remarks].filter(Boolean).join(' · ')}</p>}
+          {x.files?.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">{x.files.map((fl: any) => <FileChip key={fl.id} f={fl} />)}</div>}
+        </article>
+      ))}
+      <Modal open={open} onOpenChange={setOpen} title={edit ? 'Update email record' : 'Add email activity'} wide footer={<><Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button loading={busy} disabled={!e.recipient || !e.subject.trim()} onClick={save}>Save</Button></>}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Recipient email" required><Input type="email" value={e.recipient} onChange={(v) => setE({ ...e, recipient: v.target.value })} /></Field>
+          <Field label="Sent date & time" required><Input type="datetime-local" value={e.sentAt} onChange={(v) => setE({ ...e, sentAt: v.target.value })} /></Field>
+          <div className="sm:col-span-2"><Field label="Email subject" required><Input value={e.subject} onChange={(v) => setE({ ...e, subject: v.target.value })} /></Field></div>
+          <div className="sm:col-span-2"><Field label="Complete email content"><Textarea value={e.content} onChange={(v) => setE({ ...e, content: v.target.value })} className="min-h-[120px]" /></Field></div>
+          <Field label="Customer reply status"><Select value={e.replyStatus} onChange={(v) => setE({ ...e, replyStatus: v.target.value })}>{EMAIL_REPLY_STATUSES.map((s) => <option key={s}>{s}</option>)}</Select></Field>
+          <Field label="Customer reply date"><Input type="datetime-local" value={e.replyAt} disabled={e.replyStatus !== 'Replied'} onChange={(v) => setE({ ...e, replyAt: v.target.value })} /></Field>
+          {e.replyStatus === 'Replied' && <div className="sm:col-span-2"><Field label="Customer reply content" required><Textarea value={e.replyContent} onChange={(v) => setE({ ...e, replyContent: v.target.value })} /></Field></div>}
+          <Field label="Communication outcome"><Select value={e.outcome} onChange={(v) => setE({ ...e, outcome: v.target.value })}><option value="">—</option>{['Interested', 'Requested information', 'Meeting requested', 'Asked to call', 'Not interested', 'Opt-out'].map((s) => <option key={s}>{s}</option>)}</Select></Field>
+          <Field label="Next follow-up date"><Input type="date" value={e.followUpDate} onChange={(v) => setE({ ...e, followUpDate: v.target.value })} /></Field>
+          <div className="sm:col-span-2"><Field label="Additional remarks"><Textarea value={e.remarks} className="min-h-[60px]" onChange={(v) => setE({ ...e, remarks: v.target.value })} /></Field></div>
+          <div className="sm:col-span-2">
+            <input ref={fileRef} type="file" multiple className="sr-only" accept="image/*,.pdf,.eml,.msg,.txt,.doc,.docx" onChange={(v) => setFiles(Array.from(v.target.files ?? []))} />
+            <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" />Attach email file / screenshot</Button>
+            {files.length > 0 && <p className="mt-1 text-xs text-subtle">{files.map((x) => x.name).join(', ')}</p>}
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ approval */
+
+function ReviewModal({ open, onOpenChange, r, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; r: any; onDone: () => void }) {
+  const [decision, setDecision] = useState<'approve' | 'corrections' | 'reject'>('approve');
+  const [f, setF] = useState({ finalMethod: r.recommendedMethod ?? 'outbound', assignedToId: null as number | null, priority: r.priority ?? 'Medium', initialProbability: 10, remarks: '', campaignId: r.campaignId as number | null });
+  const [busy, setBusy] = useState(false);
+  async function submit() {
+    setBusy(true);
+    try {
+      const res = await post<{ data?: { lead: { referenceNo: string }; linked: boolean } }>(`/research/${r.id}/review`, decision === 'approve' ? { decision, ...f, assignedToId: f.assignedToId ?? undefined } : { decision, remarks: f.remarks });
+      toast.success(decision === 'approve' ? `Approved — ${res.data?.linked ? 'linked to existing' : 'created'} lead ${res.data?.lead.referenceNo}; employee notified` : decision === 'reject' ? 'Lead rejected' : 'Corrections requested');
       onDone();
     } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
   }
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Review research" description="Approving creates the CRM lead (or links an existing one) and allows outreach. Check the evidence and sources first." wide
-      footer={<><Button variant="outline" loading={busy} onClick={() => decide('reject')}><XCircle className="h-4 w-4" />Reject</Button><Button variant="outline" loading={busy} onClick={() => decide('changes')}><Pencil className="h-4 w-4" />Request changes</Button><Button loading={busy} onClick={() => decide('approve')}><CheckCircle2 className="h-4 w-4" />Approve & create lead</Button></>}>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Campaign"><Select value={campaignId ?? ''} onChange={(e) => setCampaignId(e.target.value ? Number(e.target.value) : null)}><option value="">No campaign</option>{r.campaigns.filter((c: any) => c.kind === 'industry').map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
-        <Field label="Hand the lead to"><Select value={handoverTo} onChange={(e) => setHandoverTo(e.target.value)}><option value="manager">Sales manager queue (unassigned)</option><option value="researcher">The researcher ({r.researcherName})</option><option value="user">A specific outbound representative</option></Select></Field>
-        {handoverTo === 'user' && <Field label="Outbound representative"><RefSelect resource="users" value={userId} onChange={setUserId} /></Field>}
-        <div className="sm:col-span-2"><Field label="Notes" help="Required to reject or request changes."><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field></div>
+    <Modal open={open} onOpenChange={onOpenChange} title={`Review: ${r.companyName}`} description="Either approver can decide. Approval creates the sales pipeline lead and notifies the responsible employee." wide
+      footer={<><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button variant={decision === 'reject' ? 'danger' : 'primary'} loading={busy} disabled={f.remarks.trim().length < 3 || (decision === 'approve' && !f.assignedToId)} onClick={submit}>{decision === 'approve' ? 'Approve & create lead' : decision === 'reject' ? 'Reject' : 'Request corrections'}</Button></>}>
+      <div className="mb-4 grid grid-cols-3 gap-2">{([['approve', 'Approve', CheckCircle2], ['corrections', 'Request corrections', Pencil], ['reject', 'Reject', XCircle]] as const).map(([v, l, I]) => (
+        <button key={v} type="button" onClick={() => setDecision(v)} className={cn('flex flex-col items-center gap-1 rounded-lg border p-3 text-sm transition-colors', decision === v ? (v === 'reject' ? 'border-danger bg-danger/5 text-danger' : 'border-primary bg-primary/5 text-primary') : 'border-border hover:bg-muted/40')}><I className="h-5 w-5" />{l}</button>
+      ))}</div>
+      <div className="mb-3 rounded-md bg-muted/40 p-3 text-xs">
+        <p><b>Researcher recommends:</b> {METHOD_LABEL[r.recommendedMethod] ?? '—'}{r.methodReason ? ` — ${r.methodReason}` : ''}</p>
+        <p className="mt-1"><b>Services:</b> {(r.services ?? []).join(', ') || '—'} · <b>Emails recorded:</b> {r.emails.length} ({r.emails.filter((x: any) => x.replyStatus === 'Replied').length} replied)</p>
       </div>
+      {decision === 'approve' ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Final communication method" required><Select value={f.finalMethod} onChange={(e) => setF({ ...f, finalMethod: e.target.value })}><option value="email">Email — Lead Research Team</option><option value="outbound">Telephone — Outbound Sales Team</option></Select></Field>
+          <Field label="Responsible employee" required><RefSelect resource="users" value={f.assignedToId} onChange={(v) => setF({ ...f, assignedToId: v })} placeholder="Choose employee…" /></Field>
+          <Field label="Lead priority" required><Select value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}>{['High', 'Medium', 'Low'].map((p) => <option key={p}>{p}</option>)}</Select></Field>
+          <Field label="Campaign"><Select value={f.campaignId ?? ''} onChange={(e) => setF({ ...f, campaignId: e.target.value ? Number(e.target.value) : null })}><option value="">No campaign</option>{r.campaigns.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
+          <div className="sm:col-span-2"><ProbabilityInput value={f.initialProbability} max={99} onChange={(v) => setF({ ...f, initialProbability: v })} label="Initial conversion probability" /></div>
+          <div className="sm:col-span-2"><Field label="Approval remarks" required><Textarea value={f.remarks} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></Field></div>
+        </div>
+      ) : (
+        <Field label={decision === 'reject' ? 'Reason for rejection' : 'What needs to be corrected?'} required><Textarea value={f.remarks} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></Field>
+      )}
     </Modal>
   );
 }
-
-/* ------------------------------------------------------------------ communication history */
-
-const nowLocal = () => toLocalInput(new Date().toISOString());
-const EMPTY = () => ({ direction: 'sent', channel: 'Email', at: nowLocal(), contact: '', message: '', outcome: 'Not specified', followUp: '', nextAction: '' });
-
-function Communication({ r, refresh }: { r: any; refresh: () => void }) {
-  const [e, setE] = useState(EMPTY);
-  const [editId, setEditId] = useState<number | null>(null);
-  const [files, setFiles] = useState<File[]>([]);
-  const [filter, setFilter] = useState('all');
-  const [busy, setBusy] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const formRef = useRef<HTMLDivElement>(null);
-  const entries = useMemo(() => [...r.entries].sort((a: any, b: any) => String(a.at).localeCompare(String(b.at))), [r.entries]);
-  const shown = entries.filter((x: any) => filter === 'all' || x.direction === filter);
-  const counts = `${entries.filter((x: any) => x.direction === 'sent').length} sent · ${entries.filter((x: any) => x.direction === 'received').length} replies · ${entries.reduce((n: number, x: any) => n + x.files.length, 0)} files`;
-  const outreachLocked = !r.can.outreach;
-  const reset = () => { setE(EMPTY()); setEditId(null); setFiles([]); if (fileRef.current) fileRef.current.value = ''; };
-  useEffect(() => { if (outreachLocked) setE((x) => ({ ...x, direction: 'note', channel: 'Other' })); }, [outreachLocked]);
-  async function submit() {
-    if (!e.message.trim() && !files.length) { toast.error('Enter a message or attach proof.'); return; }
-    if (files.some((x) => x.size > 15 * 1024 * 1024)) { toast.error('A file exceeds the 15 MB limit.'); return; }
-    setBusy(true);
-    try {
-      const body = { ...e, at: fromLocalInput(e.at), followUp: e.followUp || null, contact: e.contact || null, nextAction: e.nextAction || null };
-      const saved = editId ? await put<{ data: { id: number } }>(`/research/${r.id}/entries/${editId}`, body) : await post<{ data: { id: number } }>(`/research/${r.id}/entries`, body);
-      if (files.length) {
-        const fd = new FormData(); fd.set('entityType', 'research_entry'); fd.set('entityId', String(saved.data.id)); files.forEach((x) => fd.append('files', x));
-        await api('/files', { method: 'POST', body: fd });
-      }
-      toast.success(editId ? 'Entry updated' : 'Communication and evidence added');
-      reset(); refresh();
-    } catch (err) { toast.error(errMsg(err)); } finally { setBusy(false); }
-  }
-  const edit = (x: any) => { setEditId(x.id); setE({ direction: x.direction, channel: x.channel, at: toLocalInput(x.at), contact: x.contact ?? '', message: x.message ?? '', outcome: x.outcome, followUp: x.followUp ?? '', nextAction: x.nextAction ?? '' }); formRef.current?.scrollIntoView({ behavior: 'smooth' }); };
-  return (
-    <section className="rounded-lg border border-border bg-surface p-4 print:border-0 print:p-0">
-      <h2 className="text-base font-semibold"><span className="text-primary">06 /</span> Communication history & uploaded evidence</h2>
-      <p className="mt-0.5 text-xs text-subtle print:hidden">Add a new entry for every outgoing message or incoming reply, including follow-ups. Never overwrite earlier communication. Entries also appear on the lead’s timeline.</p>
-      {r.can.log && (
-        <div ref={formRef} className="mt-3 rounded-lg border border-border bg-muted/30 p-3 print:hidden">
-          <p className="mb-2 text-sm font-medium">{editId ? 'Edit communication' : 'Add communication'}</p>
-          {outreachLocked && <p className="mb-2 text-xs text-warning">Outreach messages can be logged after approval. You can add research notes now.</p>}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Direction"><Select value={e.direction} onChange={(ev) => setE({ ...e, direction: ev.target.value })}><option value="sent" disabled={outreachLocked}>Sent by our team</option><option value="received" disabled={outreachLocked}>Received from client</option><option value="note">Call / meeting / research note</option></Select></Field>
-            <Field label="Channel"><Select value={e.channel} onChange={(ev) => setE({ ...e, channel: ev.target.value })}>{r.options.channels.map((c: string) => <option key={c}>{c}</option>)}</Select></Field>
-            <Field label="Date & time"><Input type="datetime-local" value={e.at} onChange={(ev) => setE({ ...e, at: ev.target.value })} /></Field>
-            <Field label="Contact / recipient"><Input value={e.contact} placeholder="Email, name or profile" onChange={(ev) => setE({ ...e, contact: ev.target.value })} /></Field>
-            <div className="sm:col-span-2"><Field label="Subject / message / reply"><Textarea value={e.message} placeholder="Paste the actual message or summarise it accurately" onChange={(ev) => setE({ ...e, message: ev.target.value })} /></Field></div>
-            <Field label="Response / outcome"><Select value={e.outcome} onChange={(ev) => setE({ ...e, outcome: ev.target.value })}>{r.options.outcomes.map((c: string) => <option key={c}>{c}</option>)}</Select></Field>
-            <Field label="Follow-up date"><Input type="date" value={e.followUp} onChange={(ev) => setE({ ...e, followUp: ev.target.value })} /></Field>
-            <div className="sm:col-span-2"><Field label="Next action"><Textarea value={e.nextAction} className="min-h-[56px]" placeholder="What should the next team member do?" onChange={(ev) => setE({ ...e, nextAction: ev.target.value })} /></Field></div>
-            <div className="sm:col-span-2">
-              <input ref={fileRef} type="file" multiple accept="image/*,.pdf,.eml,.msg,.txt,.doc,.docx" className="sr-only" onChange={(ev) => setFiles(Array.from(ev.target.files ?? []))} />
-              <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" />Upload screenshots, emails or other proof</Button>
-              {files.length > 0 && <p className="mt-1 text-xs text-subtle">{files.map((x) => x.name).join(', ')}</p>}
-              <p className="mt-1 text-[11px] text-subtle">Multiple files per entry, max 15 MB each. Attach sent proof to outgoing entries and reply proof to incoming entries.</p>
-            </div>
-          </div>
-          <div className="mt-3 flex gap-2"><Button loading={busy} onClick={submit}>{editId ? 'Save changes' : 'Add to history'}</Button>{editId && <Button variant="outline" onClick={reset}>Cancel edit</Button>}</div>
-        </div>
-      )}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
-        <span className="text-xs font-medium text-subtle">{counts}</span>
-        <Select className="w-52" aria-label="Filter communication" value={filter} onChange={(ev) => setFilter(ev.target.value)}><option value="all">All communications</option><option value="sent">Sent only</option><option value="received">Client replies only</option><option value="note">Notes only</option></Select>
-      </div>
-      <div className="mt-2 space-y-2">
-        {!shown.length ? <div className="rounded-lg border border-dashed border-border p-5 text-center text-sm text-subtle">No communication entries yet.</div> : shown.map((x: any) => (
-          <article key={x.id} className={cn('rounded-lg border border-border border-l-4 p-3 text-sm print:break-inside-avoid', x.direction === 'received' ? 'border-l-danger/70' : x.direction === 'sent' ? 'border-l-primary' : 'border-l-border')}>
-            <div className="flex items-start justify-between gap-2">
-              <div><p className="text-xs font-semibold uppercase tracking-wide">{x.direction === 'sent' ? 'Sent by our team' : x.direction === 'received' ? 'Client reply' : 'Note'} · {x.channel}</p><p className="text-xs text-subtle">{fmtDateTime(x.at)}{x.contact ? ` · ${x.contact}` : ''}{x.user ? ` · ${x.user}` : ''}</p></div>
-              {r.can.log && <div className="flex shrink-0 gap-1 print:hidden"><Button size="icon" variant="ghost" aria-label="Edit" onClick={() => edit(x)}><Pencil className="h-4 w-4" /></Button><Button size="icon" variant="ghost" aria-label="Delete" onClick={async () => { if (!confirm('Delete this communication and its attached evidence?')) return; try { await del(`/research/${r.id}/entries/${x.id}`); refresh(); } catch (err) { toast.error(errMsg(err)); } }}><Trash2 className="h-4 w-4" /></Button></div>}
-            </div>
-            {x.message && <p className="mt-1.5 whitespace-pre-wrap break-words">{x.message}</p>}
-            <p className="mt-1 text-xs text-subtle">Outcome: {x.outcome}{x.followUp ? ` · Follow-up: ${fmtDate(x.followUp)}` : ''}{x.nextAction ? ` · Next: ${x.nextAction}` : ''}</p>
-            {x.files.length > 0 && <div className="mt-2 flex flex-wrap gap-2">{x.files.map((fl: any) => (
-              <button key={fl.id} type="button" onClick={() => download(`/files/${fl.id}/download`, undefined, true)} className="inline-flex max-w-[220px] items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted"><Paperclip className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{fl.filename}</span><Download className="h-3 w-3 shrink-0 text-subtle" /></button>
-            ))}</div>}
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-

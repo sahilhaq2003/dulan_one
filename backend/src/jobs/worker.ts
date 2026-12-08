@@ -6,6 +6,7 @@
  * time-bucketed unique keys so each sweep runs once per period.
  */
 import { campaignSweep } from '../modules/campaigns/service.js';
+import { followUpSweep } from '../modules/pipeline/router.js';
 import os from 'node:os';
 import { retryDelayMs, canPublish, localDate, addDays } from '@dulan/domain';
 import { prisma, logger, Prisma, dateOnly, ymd } from '../lib/core.js';
@@ -160,7 +161,8 @@ const handlers: Record<string, Handler> = {
     }
     // Campaigns: trial statuses and milestones, overdue lead outreach, overdue training.
     const campaigns = await campaignSweep();
-    await audit(prisma, null, 'jobs.daily_sweep', 'system', today, { dueSoon: dueSoon.length, overdue: overdue.length, invoices: invoices.length, renewals: renewals.length, campaigns });
+    const followUps = await followUpSweep();
+    await audit(prisma, null, 'jobs.daily_sweep', 'system', today, { dueSoon: dueSoon.length, overdue: overdue.length, invoices: invoices.length, renewals: renewals.length, campaigns, followUps });
   },
 };
 

@@ -1059,23 +1059,33 @@ model Lead {
   callBookedAt     DateTime?
   lastCallAt       DateTime?
   lastCallOutcome  String?   @db.VarChar(40)
+  commMethod       String?   @db.VarChar(20)
+  priority         String?   @db.VarChar(10)
+  researchId       Int?      @unique
+  assignedAt       DateTime?
+  approvedById     Int?
+  approvedAt       DateTime?
+  approvalRemarks  String?   @db.Text
   archived         Boolean   @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
-  campaign        SalesCampaign?   @relation(fields: [campaignId], references: [id], onDelete: SetNull)
-  trial           TrialEnrollment?
-  industry        Industry?        @relation(fields: [industryId], references: [id], onDelete: SetNull)
-  package         ServicePackage?  @relation(fields: [packageId], references: [id], onDelete: SetNull)
-  stage           PipelineStage    @relation(fields: [stageId], references: [id])
-  owner           User?            @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
-  client          Client?          @relation("LeadClient", fields: [clientId], references: [id], onDelete: SetNull)
-  convertedClient Client?          @relation("LeadConvertedClient")
-  proposals       Proposal[]
-  quotations      Quotation[]
-  salesCalls      SalesCall[]
-  meetings        Meeting[]
-  deals           SalesDeal[]
+  campaign           SalesCampaign?          @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  trial              TrialEnrollment?
+  research           LeadResearch?           @relation(fields: [researchId], references: [id], onDelete: SetNull)
+  emailActivities    LeadEmailActivity[]
+  probabilityHistory LeadProbabilityChange[]
+  industry           Industry?               @relation(fields: [industryId], references: [id], onDelete: SetNull)
+  package            ServicePackage?         @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  stage              PipelineStage           @relation(fields: [stageId], references: [id])
+  owner              User?                   @relation("LeadOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  client             Client?                 @relation("LeadClient", fields: [clientId], references: [id], onDelete: SetNull)
+  convertedClient    Client?                 @relation("LeadConvertedClient")
+  proposals          Proposal[]
+  quotations         Quotation[]
+  salesCalls         SalesCall[]
+  meetings           Meeting[]
+  deals              SalesDeal[]
 
   @@index([stageId])
   @@index([ownerId])
@@ -1213,21 +1223,27 @@ model SalesDeal {
 }
 
 model SalesCall {
-  id         Int      @id @default(autoincrement())
-  userId     Int
-  leadId     Int?
-  callAt     DateTime
-  duration   Int      @default(0)
-  outcome    String?  @db.VarChar(60)
-  notes      String?  @db.Text
-  status     String   @default("Submitted") @db.VarChar(20)
-  reviewNote String?  @db.Text
-  rate       Decimal  @default(0) @db.Decimal(18, 2)
-  reviewerId Int?
-  data       Json?
-  createdAt  DateTime @default(now())
-  user       User     @relation(fields: [userId], references: [id])
-  lead       Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  id               Int       @id @default(autoincrement())
+  userId           Int
+  leadId           Int?
+  callAt           DateTime
+  duration         Int       @default(0)
+  outcome          String?   @db.VarChar(60)
+  notes            String?   @db.Text
+  status           String    @default("Submitted") @db.VarChar(20)
+  reviewNote       String?   @db.Text
+  rate             Decimal   @default(0) @db.Decimal(18, 2)
+  reviewerId       Int?
+  contactPerson    String?   @db.VarChar(190)
+  customerResponse String?   @db.Text
+  requirements     String?   @db.Text
+  objections       String?   @db.Text
+  followUpDate     DateTime? @db.Date
+  remarks          String?   @db.Text
+  data             Json?
+  createdAt        DateTime  @default(now())
+  user             User      @relation(fields: [userId], references: [id])
+  lead             Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
 
   @@index([userId, callAt])
   @@map("sales_calls")
@@ -2948,73 +2964,93 @@ model TrainingProgress {
 }
 
 // -----------------------------------------------------------------------------
-// Lead research (Lead Research Executive) — submission creates a CRM lead
+// Lead research → approval → sales pipeline
 // -----------------------------------------------------------------------------
 
-model ProspectResearch {
-  id                 Int                     @id @default(autoincrement())
-  referenceNo        String                  @unique @db.VarChar(40)
+model LeadResearch {
+  id                 Int                 @id @default(autoincrement())
+  referenceNo        String              @unique @db.VarChar(40)
   researcherId       Int
+  status             String              @default("Draft") @db.VarChar(30)
   campaignId         Int?
-  leadId             Int?
-  status             String                  @default("Draft") @db.VarChar(20)
-  name               String                  @db.VarChar(190)
-  industry           String?                 @db.VarChar(120)
-  location           String?                 @db.VarChar(190)
-  phone              String?                 @db.VarChar(60)
-  email              String?                 @db.VarChar(190)
-  decisionMaker      String?                 @db.VarChar(190)
-  website            String?                 @db.Text
-  maps               String?                 @db.Text
-  social             String?                 @db.Text
-  linkedin           String?                 @db.Text
-  chosen             String?                 @db.Text
-  gap                String?                 @db.Text
-  solution           String?                 @db.Text
-  whyWorks           String?                 @db.Text
-  priority           String                  @default("Not assessed") @db.VarChar(20)
-  priorityReason     String?                 @db.Text
-  conversionEstimate Int?
-  conversionBasis    String?                 @db.Text
+  companyName        String              @db.VarChar(190)
+  industry           String?             @db.VarChar(120)
+  businessType       String?             @db.VarChar(120)
+  address            String?             @db.Text
+  contactPerson      String?             @db.VarChar(190)
+  designation        String?             @db.VarChar(120)
+  phone              String?             @db.VarChar(60)
+  whatsapp           String?             @db.VarChar(60)
+  email              String?             @db.VarChar(190)
+  website            String?             @db.VarChar(500)
+  facebook           String?             @db.VarChar(500)
+  instagram          String?             @db.VarChar(500)
+  linkedin           String?             @db.VarChar(500)
+  description        String?             @db.Text
+  digitalPresence    String?             @db.Text
+  problems           String?             @db.Text
+  opportunities      String?             @db.Text
+  competitors        String?             @db.Text
+  findings           String?             @db.Text
   services           Json?
-  outboundChannel    String                  @default("Not decided") @db.VarChar(20)
-  outboundTarget     String?                 @db.Text
-  outboundApproach   String?                 @db.Text
-  openingMessage     String?                 @db.Text
-  keyPoints          String?                 @db.Text
-  handoverTo         String                  @default("manager") @db.VarChar(20)
-  handoverUserId     Int?
-  approvalRef        String?                 @db.VarChar(120)
-  trackerStatus      String                  @default("Researching") @db.VarChar(40)
-  followUpDate       DateTime?               @db.Date
-  nextAction         String?                 @db.Text
-  sources            String?                 @db.Text
+  priority           String              @default("Medium") @db.VarChar(10)
+  recommendedMethod  String?             @db.VarChar(20)
+  methodReason       String?             @db.Text
   submittedAt        DateTime?
-  createdAt          DateTime                @default(now())
-  updatedAt          DateTime                @updatedAt
-  entries            ProspectResearchEntry[]
+  reviewedById       Int?
+  reviewedAt         DateTime?
+  reviewNotes        String?             @db.Text
+  approvedById       Int?
+  approvedAt         DateTime?
+  approvalRemarks    String?             @db.Text
+  finalMethod        String?             @db.VarChar(20)
+  assignedToId       Int?
+  initialProbability Int?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  lead               Lead?
+  emails             LeadEmailActivity[]
 
   @@index([researcherId, status])
-  @@index([leadId])
-  @@map("prospect_research")
+  @@index([status, submittedAt])
+  @@map("lead_research")
 }
 
-model ProspectResearchEntry {
-  id         Int              @id @default(autoincrement())
-  researchId Int
-  direction  String           @db.VarChar(20)
-  channel    String           @db.VarChar(20)
-  at         DateTime
-  contact    String?          @db.VarChar(190)
-  message    String?          @db.Text
-  outcome    String           @default("Not specified") @db.VarChar(40)
-  followUp   DateTime?        @db.Date
-  nextAction String?          @db.Text
-  userId     Int?
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
-  research   ProspectResearch @relation(fields: [researchId], references: [id], onDelete: Cascade)
+model LeadEmailActivity {
+  id           Int           @id @default(autoincrement())
+  researchId   Int?
+  leadId       Int?
+  userId       Int?
+  recipient    String?       @db.VarChar(190)
+  subject      String        @db.VarChar(255)
+  content      String?       @db.Text
+  sentAt       DateTime
+  replyStatus  String        @default("Awaiting Response") @db.VarChar(30)
+  replyContent String?       @db.Text
+  replyAt      DateTime?
+  outcome      String?       @db.VarChar(40)
+  followUpDate DateTime?     @db.Date
+  remarks      String?       @db.Text
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  research     LeadResearch? @relation(fields: [researchId], references: [id], onDelete: SetNull)
+  lead         Lead?         @relation(fields: [leadId], references: [id], onDelete: SetNull)
 
-  @@index([researchId, at])
-  @@map("prospect_research_entries")
+  @@index([researchId, sentAt])
+  @@index([leadId, sentAt])
+  @@map("lead_email_activities")
+}
+
+model LeadProbabilityChange {
+  id        Int      @id @default(autoincrement())
+  leadId    Int
+  fromPct   Int?
+  toPct     Int
+  reason    String   @db.Text
+  userId    Int?
+  createdAt DateTime @default(now())
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, createdAt])
+  @@map("lead_probability_changes")
 }
