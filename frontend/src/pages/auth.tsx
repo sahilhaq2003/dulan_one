@@ -14,7 +14,15 @@ const authInputClass =
 const authPrimaryBtnClass =
   'group flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#1e3a8a] px-5 text-[13.5px] font-semibold tracking-[0.01em] text-white shadow-[0_1px_2px_rgba(15,23,42,0.12)] transition-all hover:bg-[#1e40af] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#4355c5]/30 active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#4f63dc] dark:hover:bg-[#5c6fe3]';
 
-/** Interactive enterprise network constellation rendered on a plain backdrop. */
+/**
+ * Phones, tablets and reduced-motion users get a static backdrop instead of the animation:
+ * the per-frame canvas work starved the main thread on mobile, so taps on the fields and
+ * typed characters were lost, and the opening keyboard (a resize) rebuilt the whole scene.
+ */
+const LITE_BACKDROP_QUERY = '(max-width: 767px), (pointer: coarse), (prefers-reduced-motion: reduce)';
+const useLiteBackdrop = () => useState(() => typeof window === 'undefined' || window.matchMedia(LITE_BACKDROP_QUERY).matches)[0];
+
+/** Interactive enterprise network constellation rendered on a plain backdrop (desktop only). */
 function LoginNetworkCanvas() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -51,6 +59,8 @@ function LoginNetworkCanvas() {
     };
 
     const resize = () => {
+      // Height-only changes (browser toolbars, on-screen keyboards) do not need a new scene.
+      if (width && window.innerWidth === width) { height = window.innerHeight; canvas.height = Math.floor(height * dpr); canvas.style.height = `${height}px`; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return; }
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = window.innerWidth;
       height = window.innerHeight;
@@ -73,6 +83,12 @@ function LoginNetworkCanvas() {
 
     resize();
     window.addEventListener('resize', resize);
+    // Stop drawing while the tab is hidden; resume when it is visible again.
+    const onVisibility = () => {
+      cancelAnimationFrame(rafId);
+      if (!document.hidden && !reducedMotion) rafId = requestAnimationFrame(draw);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('mousemove', onMove, { passive: true });
     window.addEventListener('mouseleave', onLeave);
 
@@ -198,6 +214,7 @@ function LoginNetworkCanvas() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('resize', resize);
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseleave', onLeave);
@@ -221,8 +238,9 @@ const CORPORATE_PILLARS = [
 ];
 
 function AuthSplitShell({ children }: { children: React.ReactNode }) {
+  const lite = useLiteBackdrop();
   return (
-    <div className="relative flex min-h-full w-full items-center justify-center overflow-hidden bg-[#040711] p-4 sm:p-6 lg:p-10">
+    <div className="relative flex min-h-full w-full items-start justify-center overflow-hidden bg-[#040711] p-4 sm:items-center sm:p-6 lg:p-10">
       {/* Subtle architectural dot-grid on deep obsidian surface */}
       <div
         aria-hidden="true"
@@ -232,15 +250,15 @@ function AuthSplitShell({ children }: { children: React.ReactNode }) {
       {/* Restrained ambient corporate glow */}
       <div
         aria-hidden="true"
-        className="animate-auth-orb pointer-events-none absolute -left-24 -top-24 h-[420px] w-[420px] rounded-full bg-[#1e3a8a]/25 blur-[130px]"
+        className="animate-auth-orb pointer-events-none absolute hidden md:block -left-24 -top-24 h-[420px] w-[420px] rounded-full bg-[#1e3a8a]/25 blur-[130px]"
       />
       <div
         aria-hidden="true"
-        className="animate-auth-orb-delayed pointer-events-none absolute -bottom-28 -right-24 h-[440px] w-[440px] rounded-full bg-[#4355c5]/18 blur-[130px]"
+        className="animate-auth-orb-delayed pointer-events-none absolute hidden md:block -bottom-28 -right-24 h-[440px] w-[440px] rounded-full bg-[#4355c5]/18 blur-[130px]"
       />
 
       {/* Interactive live constellation & data-packet network */}
-      <LoginNetworkCanvas />
+      {!lite && <LoginNetworkCanvas />}
 
       <div className="relative z-10 w-full max-w-[980px] overflow-hidden rounded-2xl bg-white shadow-[0_32px_90px_-16px_rgba(0,0,0,0.85)] ring-1 ring-white/15 dark:bg-[#0f172a] dark:ring-white/10">
         <div className="grid grid-cols-1 md:grid-cols-12">

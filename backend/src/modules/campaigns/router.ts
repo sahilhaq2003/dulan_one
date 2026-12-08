@@ -787,6 +787,22 @@ campaignsRouter.post('/trials/:id/closure/decide', route(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/** Administrators only: remove a trial record (milestones go with it; the lead, client and projects are kept). */
+campaignsRouter.delete('/trials/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  assertCan(u, 'admin.delete', 'Only an administrator can delete a trial record.');
+  const t = await loadTrial(u, intParam(req.params.id));
+  if (t.status === 'Paid active') throw unprocessable('This trial converted to a paid client — keep it as the conversion record.');
+  await prisma.$transaction(async (tx) => {
+    await tx.fileObject.updateMany({ where: { entityType: 'trial', entityId: t.id }, data: { deletedAt: new Date() } });
+    await tx.trialEnrollment.delete({ where: { id: t.id } });
+    if (t.lead.campaignStatus === 'Trial enrolled' || t.lead.campaignStatus === 'Awaiting agreement / payment') await tx.lead.update({ where: { id: t.leadId }, data: { campaignStatus: 'Qualified' } });
+    await activity(tx, 'lead', t.leadId, u.id, `Trial ${t.referenceNo} deleted by an administrator`, 'trial');
+    await audit(tx, u.id, 'trials.deleted', 'trial', t.id, { snapshot: { ...t, milestones: t.milestones.length } }, req.ip);
+  });
+  res.status(204).end();
+}));
+
 campaignsRouter.post('/trials/:id/reopen', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'trials.close', 'Only management can reopen a closed trial.');

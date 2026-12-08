@@ -11,7 +11,7 @@
  */
 import { Router } from 'express';
 import { RESOURCE_MAP, ResourceDef, buildSchema, FieldDef, REFERENCE_PREFIXES } from '@dulan/domain';
-import { prisma, route, notFound, forbidden, badRequest, pageQuery, paged, intParam, Prisma } from '../../lib/core.js';
+import { prisma, route, notFound, forbidden, badRequest, pageQuery, paged, intParam, Prisma, unprocessable } from '../../lib/core.js';
 import { audit, diff, nextNumber, enqueueJob, activity } from '../../lib/services.js';
 import { AuthUser, can, scope, currentUser } from '../../middleware/auth.js';
 
@@ -55,7 +55,8 @@ export function scopeWhere(def: ResourceDef, u: AuthUser, permission = def.permi
   return or.length ? { OR: or } : { id: -1 };
 }
 
-function softDeleteWhere(def: ResourceDef, includeArchived: boolean): Record<string, unknown> {
+function softDeleteWhere(def: ResourceDef, includeArchived: boolean | 'only'): Record<string, unknown> {
+  if (includeArchived === 'only') return def.softDelete === 'archived' ? { archived: true } : def.softDelete === 'active' ? { active: false } : { id: -1 };
   if (includeArchived || !def.softDelete) return {};
   if (def.softDelete === 'archived') return { archived: false };
   if (def.softDelete === 'active') return { active: true };
@@ -126,7 +127,7 @@ resourcesRouter.get('/r/:resource', route(async (req, res) => {
   const u = currentUser(req);
   const def = resourceDef(req.params.resource);
   const q = pageQuery.parse(req.query);
-  const where: Record<string, unknown>[] = [scopeWhere(def, u), softDeleteWhere(def, req.query.archived === 'true')];
+  const where: Record<string, unknown>[] = [scopeWhere(def, u), softDeleteWhere(def, req.query.archived === 'only' ? 'only' : req.query.archived === 'true')];
   if (q.q && def.search.length) where.push({ OR: def.search.map((f) => ({ [f]: { contains: q.q } })) });
   for (const f of def.fields) {
     const raw = req.query[f.name];
@@ -211,31 +212,96 @@ resourcesRouter.patch('/r/:resource/:id', route(async (req, res) => {
   res.json({ data: redact(def, u, updated) });
 }));
 
+/** File entity type used for each resource, so files go with a permanently deleted record. */
+const FILE_ENTITY: Record<string, string> = {
+  clients: 'client', leads: 'lead', projects: 'project', tasks: 'task', 'content-items': 'content_item', employees: 'employee', invoices: 'invoice', expenses: 'expense',
+  research: 'research', suppliers: 'supplier', 'marketing-plans': 'marketing_plan', 'social-profiles': 'social_profile', proposals: 'proposal', journals: 'journal', cheques: 'cheque',
+};
+
+/**
+ * Extra rules checked before a delete. Returning a message blocks the delete
+ * with that explanation — e.g. posted accounting records are reversed, never
+ * erased, so the ledger always balances.
+ */
+type DeleteRule = (tx: any, row: Record<string, any>, u: AuthUser, permanent: boolean) => Promise<string | null>;
+const DELETE_RULES: Record<string, DeleteRule> = {
+  users: async (tx, row, u) => {
+    if (row.id === u.id) return 'You cannot delete your own account.';
+    const isAdmin = await tx.rolePermission.findFirst({ where: { roleId: row.roleId, permission: '*' } });
+    const others = await tx.user.count({ where: { active: true, id: { not: row.id }, role: { permissions: { some: { permission: '*' } } } } });
+    return isAdmin && !others ? 'This is the last active administrator — create another administrator first.' : null;
+  },
+  roles: async (tx, row) => (row.isSystem ? 'Built-in roles cannot be deleted (you can edit their permissions).' : (await tx.user.count({ where: { roleId: row.id } })) ? 'Move the users in this role to another role first.' : null),
+  journals: async () => 'Posted journals are never deleted — post a reversing journal instead.',
+  payslips: async () => 'Posted payslips are reversed through payroll, not deleted, so the ledger stays correct.',
+  'team-payments': async () => 'Payment advices are cancelled from Team Payments so the related fees and ledger stay correct.',
+  invoices: async (_tx, row) => (row.status === 'DRAFT' ? null : 'Issued invoices are voided, not deleted (open the invoice → Void). This keeps the ledger and receipts correct.'),
+  expenses: async (_tx, row) => (row.journalId ? 'This expense is posted to the ledger — reject or reverse it instead of deleting.' : null),
+  cheques: async (_tx, row) => (row.journalId ? 'This cheque is posted to the ledger — cancel or bounce it instead of deleting.' : null),
+  'team-fees': async (_tx, row) => (row.journalId ? 'This fee is posted to the ledger — it cannot be deleted.' : null),
+  'billing-schedules': async (tx, row) => ((await tx.invoice.count({ where: { billingItem: { scheduleId: row.id } } })) ? 'Invoices were already raised from this schedule — void them first.' : null),
+  'financial-periods': async (_tx, row) => (row.status === 'closed' ? 'Closed financial periods cannot be deleted.' : null),
+  accounts: async (tx, row, _u, permanent) => (permanent && (await tx.journalLine.count({ where: { accountId: row.id } })) ? 'This account has ledger entries — keep it deactivated instead.' : null),
+};
+
 resourcesRouter.delete('/r/:resource/:id', route(async (req, res) => {
   const u = currentUser(req);
   const def = resourceDef(req.params.resource);
+  const permanent = req.query.permanent === 'true';
+  const adminDelete = can(u, 'admin.delete');
   const perm = def.permissions.delete;
-  if (def.readOnly || !perm) throw forbidden('These records cannot be deleted.');
-  if (!can(u, perm)) throw forbidden();
+  const allowed = (perm && !def.readOnly && can(u, perm)) || adminDelete;
+  if (!allowed) throw forbidden(perm ? 'You do not have permission to delete this.' : 'Only an administrator can delete these records.');
+  if (permanent && !adminDelete) throw forbidden('Only an administrator can delete records permanently.');
+  const id = intParam(req.params.id);
+  const idField = def.model === 'employeePrivate' ? 'employeeId' : 'id';
+  const soft = !!def.softDelete && !permanent;
+  await prisma.$transaction(async (tx) => {
+    const t = (tx as unknown as Record<string, any>)[def.model];
+    const before = await t.findFirst({ where: { AND: [{ [idField]: id }, adminDelete ? {} : scopeWhere(def, u, perm!)] } });
+    if (!before) throw notFound();
+    const blocked = await DELETE_RULES[def.key]?.(tx, before, u, !soft);
+    if (blocked) throw unprocessable(blocked);
+    if (soft && def.softDelete === 'archived') await t.update({ where: { id }, data: { archived: true } });
+    else if (soft && def.softDelete === 'active') await t.update({ where: { id }, data: { active: false } });
+    else if (soft && def.softDelete === 'status') await t.update({ where: { id }, data: { status: 'Inactive' } });
+    else {
+      try {
+        // Related rows follow the database rules: dependent details are removed, optional links are cleared,
+        // and anything that must not be orphaned (e.g. a client's invoices) blocks the delete.
+        await t.delete({ where: { [idField]: id } });
+      } catch (e) {
+        if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === 'P2003' || e.code === 'P2014')) {
+          throw unprocessable(`This ${def.label.toLowerCase()} is still used by other records (for example invoices, journals or history) and cannot be removed permanently.${def.softDelete ? ' Archive it instead — it stays out of lists but keeps its history.' : ''}`);
+        }
+        throw e;
+      }
+      if (FILE_ENTITY[def.key]) await tx.fileObject.updateMany({ where: { entityType: FILE_ENTITY[def.key], entityId: id, deletedAt: null }, data: { deletedAt: new Date() } });
+    }
+    await audit(tx, u.id, `${def.key}.${soft ? 'archived' : 'deleted'}`, def.key, id, { snapshot: stripSecrets(before), permanent: !soft }, req.ip);
+  });
+  res.status(204).end();
+}));
+
+/** Keep secrets (password hashes, tokens) out of the delete snapshot stored in the activity log. */
+const stripSecrets = (row: Record<string, unknown>) => Object.fromEntries(Object.entries(row).filter(([k]) => !/password|token|secret|otp/i.test(k)));
+
+/** Undo an archive / deactivation. */
+resourcesRouter.post('/r/:resource/:id/restore', route(async (req, res) => {
+  const u = currentUser(req);
+  const def = resourceDef(req.params.resource);
+  if (!def.softDelete || def.softDelete === 'status') throw badRequest('These records cannot be restored.');
+  const adminDelete = can(u, 'admin.delete');
+  if (!adminDelete && !(def.permissions.delete && can(u, def.permissions.delete))) throw forbidden();
   const id = intParam(req.params.id);
   await prisma.$transaction(async (tx) => {
     const t = (tx as unknown as Record<string, any>)[def.model];
-    const before = await t.findFirst({ where: { AND: [{ id }, scopeWhere(def, u, perm)] } });
+    const before = await t.findFirst({ where: { AND: [{ id }, adminDelete ? {} : scopeWhere(def, u, def.permissions.delete!)] } });
     if (!before) throw notFound();
-    if (def.softDelete === 'archived') await t.update({ where: { id }, data: { archived: true } });
-    else if (def.softDelete === 'active') await t.update({ where: { id }, data: { active: false } });
-    else if (def.softDelete === 'status') await t.update({ where: { id }, data: { status: 'Inactive' } });
-    else {
-      try {
-        await t.delete({ where: { id } });
-      } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2003') throw badRequest('This record is in use and cannot be deleted. Mark it inactive instead.');
-        throw e;
-      }
-    }
-    await audit(tx, u.id, `${def.key}.${def.softDelete ? 'archived' : 'deleted'}`, def.key, id, { snapshot: before }, req.ip);
+    await t.update({ where: { id }, data: def.softDelete === 'archived' ? { archived: false } : { active: true } });
+    await audit(tx, u.id, `${def.key}.restored`, def.key, id, null, req.ip);
   });
-  res.status(204).end();
+  res.json({ ok: true });
 }));
 
 const LABEL_FIELD: Record<string, string> = { users: 'name', employees: 'name', accounts: 'name', invoices: 'number', journals: 'number', 'pipeline-stages': 'name', 'marketing-plans': 'month', 'content-items': 'title', tasks: 'title', 'project-risks': 'title', folders: 'title', courses: 'title', policies: 'title', holidays: 'name', 'ad-campaigns': 'name', 'tax-rates': 'name' };
@@ -252,4 +318,44 @@ resourcesRouter.get('/lookup/:resource', route(async (req, res) => {
   if (idsParam.length) where.push({ id: { in: idsParam } });
   const rows = await delegate(def).findMany({ where: { AND: where }, select: { id: true, [label]: true }, orderBy: { [label]: 'asc' }, take: 50 });
   res.json({ data: rows.map((r: Record<string, unknown>) => ({ id: r.id, label: String(r[label] ?? r.id) })) });
+}));
+
+/* ───────────────────────── Recycle bin ─────────────────────────
+ * Records moved to the bin are archived (or deactivated) rows; they keep
+ * their history and can be restored or deleted forever from here.
+ */
+const BIN_LABEL_FIELDS = ['name', 'title', 'companyName', 'subject', 'number', 'referenceNo', 'month'];
+const binResources = () => Object.values(RESOURCE_MAP).filter((d) => d.softDelete === 'archived' || d.softDelete === 'active');
+const binLabel = (def: ResourceDef, row: Record<string, any>) => {
+  const f = LABEL_FIELD[def.key] ?? BIN_LABEL_FIELDS.find((n) => def.fields.some((x) => x.name === n) && row[n]);
+  const main = f && row[f] ? String(row[f]) : `#${row.id}`;
+  return row.referenceNo && f !== 'referenceNo' ? `${main} (${row.referenceNo})` : main;
+};
+
+resourcesRouter.get('/recycle-bin', route(async (req, res) => {
+  const u = currentUser(req);
+  if (!can(u, 'admin.delete')) throw forbidden('Only an administrator can open the recycle bin.');
+  const data = await Promise.all(binResources().map(async (def) => {
+    const t = (prisma as unknown as Record<string, any>)[def.model];
+    return { key: def.key, label: def.label, plural: def.plural, count: await t.count({ where: softDeleteWhere(def, 'only') }) };
+  }));
+  res.json({ data: data.filter((d) => d.count > 0), total: data.reduce((n, d) => n + d.count, 0) });
+}));
+
+resourcesRouter.get('/recycle-bin/:resource', route(async (req, res) => {
+  const u = currentUser(req);
+  if (!can(u, 'admin.delete')) throw forbidden('Only an administrator can open the recycle bin.');
+  const def = resourceDef(req.params.resource);
+  if (!binResources().includes(def)) throw badRequest('This section has no recycle bin.');
+  const q = pageQuery.parse(req.query);
+  const t = (prisma as unknown as Record<string, any>)[def.model];
+  const where = softDeleteWhere(def, 'only');
+  const [rows, total] = await Promise.all([t.findMany({ where, orderBy: { id: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }), t.count({ where })]);
+  // Who moved each record to the bin, and when (latest archive entry in the audit log).
+  const logs = rows.length ? await prisma.auditLog.findMany({ where: { entityType: def.key, action: `${def.key}.archived`, entityId: { in: rows.map((r: any) => String(r.id)) } }, orderBy: { createdAt: 'desc' }, include: { user: { select: { name: true } } } }) : [];
+  const data = rows.map((r: any) => {
+    const log = logs.find((l) => l.entityId === String(r.id));
+    return { id: r.id, label: binLabel(def, r), deletedAt: log?.createdAt ?? r.updatedAt ?? null, deletedBy: log?.user?.name ?? null };
+  });
+  res.json(paged(data, total, q.page, q.pageSize));
 }));

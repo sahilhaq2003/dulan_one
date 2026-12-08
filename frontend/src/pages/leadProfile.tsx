@@ -9,10 +9,11 @@ import { ReactNode, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, Gauge, Mail, Pencil, Phone, PhoneCall, Plus, Repeat, ShieldCheck, Target, User } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, Gauge, Mail, Pencil, Phone, PhoneCall, Plus, Repeat, ShieldCheck, Target, Trash2, User } from 'lucide-react';
 import { RESOURCE_MAP, PROBABILITY_GUIDE } from '@dulan/domain';
-import { get, post, put } from '@/lib/api';
-import { Badge, Button, Card, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
+import { get, post, put, del } from '@/lib/api';
+import { useAuth } from '@/lib/auth';
+import { Badge, Button, Card, Confirm, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { cn, fmtDate, fmtDateTime, money, toLocalInput, fromLocalInput, today } from '@/lib/utils';
@@ -49,6 +50,8 @@ export function LeadProfile() {
   const q = useQuery({ queryKey: ['lead-profile', id], queryFn: () => get<{ data: any }>(`/sales/leads/${id}/profile`) });
   const [tab, setTab] = useState('overview');
   const [dlg, setDlg] = useState<null | 'call' | 'meeting' | 'probability' | 'reassign' | 'edit' | 'stage'>(null);
+  const [removeCall, setRemoveCall] = useState<any | null>(null);
+  const { me, can } = useAuth();
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   const d = q.data?.data;
   if (!d) return <div className="space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-28" /><Skeleton className="h-96" /></div>;
@@ -121,14 +124,14 @@ export function LeadProfile() {
         </TabPanel>
 
         <TabPanel value="emails">
-          <EmailActivities emails={d.emails} canAdd={d.can.logEmail} basePath={`/sales/leads/${l.id}/emails`} defaultRecipient={l.email ?? ''} onChange={refresh} />
+          <EmailActivities emails={d.emails} canAdd={d.can.logEmail} basePath={`/sales/leads/${l.id}/emails`} defaultRecipient={l.email ?? ''} onChange={refresh} canDelete={(e) => d.can.logEmail && (e.userId === me?.id || can('admin.delete'))} />
         </TabPanel>
 
         <TabPanel value="calls">
           {d.can.logCall && <Button size="sm" className="mb-3" onClick={() => setDlg('call')}><Plus className="h-4 w-4" />Add call activity</Button>}
           {!d.calls.length ? <Empty text="No calls recorded yet." /> : <div className="space-y-2">{d.calls.map((c: any) => (
             <article key={c.id} className="rounded-lg border border-border p-3 text-sm">
-              <div className="flex flex-wrap items-start justify-between gap-2"><p className="font-medium">{fmtDateTime(c.callAt)} · {c.duration} min{c.contactPerson ? ` · ${c.contactPerson}` : ''}</p><Badge tone={statusTone(c.outcome)}>{c.outcome ?? '—'}</Badge></div>
+              <div className="flex flex-wrap items-start justify-between gap-2"><p className="font-medium">{fmtDateTime(c.callAt)} · {c.duration} min{c.contactPerson ? ` · ${c.contactPerson}` : ''}</p><span className="flex items-center gap-1"><Badge tone={statusTone(c.outcome)}>{c.outcome ?? '—'}</Badge>{d.can.logCall && (c.userId === me?.id || can('admin.delete') || can('sales.calls.review')) && <Button size="icon" variant="ghost" className="text-danger" aria-label="Delete call record" onClick={() => setRemoveCall(c)}><Trash2 className="h-4 w-4" /></Button>}</span></div>
               <p className="text-xs text-subtle">by {c.user ?? '—'}</p>
               <div className="mt-1.5 grid gap-1 text-xs sm:grid-cols-2">
                 {c.customerResponse && <p><b>Response:</b> {c.customerResponse}</p>}{c.requirements && <p><b>Requirements:</b> {c.requirements}</p>}
@@ -137,6 +140,8 @@ export function LeadProfile() {
               </div>
             </article>
           ))}</div>}
+          <Confirm open={!!removeCall} onOpenChange={(o) => !o && setRemoveCall(null)} danger confirmLabel="Delete" title="Delete this call record?" body="The call is removed from the lead history. A copy stays in the Activity Log."
+            onConfirm={async () => { try { await del(`/sales/leads/${l.id}/calls/${removeCall.id}`); toast.success('Call record deleted'); refresh(); } catch (e) { toast.error((e as Error).message); throw e; } }} />
         </TabPanel>
 
         <TabPanel value="meetings">

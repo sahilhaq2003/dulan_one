@@ -41,7 +41,7 @@ export const PERMISSIONS = {
   'documents.view': 'View documents', 'documents.manage': 'Manage documents', 'chat.use': 'Use internal chat',
   'approvals.view': 'Use approval centre', 'reports.view': 'View reports', 'reports.export': 'Export reports',
   'admin.users': 'Manage users', 'admin.roles': 'Manage roles & permissions', 'admin.settings': 'System settings',
-  'admin.workflows': 'Workflow settings', 'admin.integrations': 'Manage integrations', 'admin.audit': 'View audit logs',
+  'admin.workflows': 'Workflow settings', 'admin.delete': 'Delete any record (archive, restore and permanent delete)', 'admin.integrations': 'Manage integrations', 'admin.audit': 'View audit logs',
   'portal.access': 'Client portal access',
 } as const;
 export type Permission = keyof typeof PERMISSIONS;

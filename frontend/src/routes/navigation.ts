@@ -2,7 +2,7 @@
 import {
   LayoutDashboard, UserCircle, Bell, CheckSquare, Target, KanbanSquare, Building2, FileText, FileSignature, FolderKanban, LayoutTemplate, ListTodo, Flag, CalendarDays, BarChart3,
   Megaphone, Users2, CalendarRange, Search, Rocket, Palette, ThumbsUp, BellRing, Wallet, LineChart, Timer, ClipboardList, Gauge, Fingerprint, CalendarClock, PieChart,
-  Landmark, Receipt, GraduationCap, CreditCard, Banknote, ScrollText, HandCoins, Briefcase, Network, Package, Boxes, FolderOpen, MessageSquare, UserCog, ShieldCheck, Workflow, Plug, History, Settings, LucideIcon,
+  Landmark, Receipt, GraduationCap, CreditCard, Banknote, ScrollText, HandCoins, Briefcase, Network, Package, Boxes, FolderOpen, MessageSquare, UserCog, ShieldCheck, Workflow, Plug, History, Trash2, Settings, LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem { label: string; to: string; icon: LucideIcon; permission?: string | string[] }
@@ -82,7 +82,8 @@ export const NAVIGATION: NavGroup[] = [
     { label: 'Roles and Permissions', to: '/admin/roles', icon: ShieldCheck, permission: 'admin.roles' },
     { label: 'Workflow Settings', to: '/admin/workflows', icon: Workflow, permission: 'admin.workflows' },
     { label: 'Integrations', to: '/admin/integrations', icon: Plug, permission: 'admin.integrations' },
-    { label: 'Audit Logs', to: '/admin/audit', icon: History, permission: 'admin.audit' },
+    { label: 'Activity Log', to: '/admin/audit', icon: History, permission: 'admin.audit' },
+    { label: 'Recycle Bin', to: '/admin/recycle-bin', icon: Trash2, permission: 'admin.delete' },
     { label: 'System Settings', to: '/admin/settings', icon: Settings, permission: 'admin.settings' },
   ] },
 ];

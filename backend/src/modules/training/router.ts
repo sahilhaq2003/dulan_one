@@ -166,7 +166,7 @@ trainingRouter.delete('/training/enrollments/:id', route(async (req, res) => {
   assertCan(u, 'training.manage');
   const e = await prisma.trainingEnrollment.findUnique({ where: { id: intParam(req.params.id) } });
   if (!e) throw notFound();
-  if (e.status === 'Completed') throw unprocessable('Completed training is kept as a record.');
+  if (e.status === 'Completed' && !can(u, 'admin.delete')) throw unprocessable('Completed training is kept as a record (an administrator can delete it).');
   await prisma.trainingEnrollment.delete({ where: { id: e.id } });
   await audit(prisma, u.id, 'training.unassigned', 'training', e.id, { userId: e.userId, programId: e.programId }, req.ip);
   res.status(204).end();

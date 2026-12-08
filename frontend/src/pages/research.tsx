@@ -212,7 +212,7 @@ export function ResearchForm() {
         title={<span className="flex flex-wrap items-center gap-2">{r.companyName}<Badge tone={STATUS_TONE(r.status)}>{r.status}</Badge></span>}
         description={`${r.referenceNo} · researcher ${r.names[r.researcherId] ?? '—'} · created ${fmtDate(r.createdAt)}${r.submittedAt ? ` · submitted ${fmtDateTime(r.submittedAt)}` : ''}`}
         actions={<div className="flex flex-wrap gap-2">
-          {r.can.remove && <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" />Delete draft</Button>}
+          {r.can.remove && <Button variant="outline" size="sm" onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" />{r.status === 'Draft' ? 'Delete draft' : 'Delete'}</Button>}
           {r.can.edit && <Button variant="outline" size="sm" loading={busy} disabled={!dirty} onClick={() => run(() => save(true), 'Saved')}>Save draft</Button>}
           {r.can.submit && <Button size="sm" loading={busy} onClick={() => run(async () => { if (dirty) await save(true); await post(`/research/${r.id}/submit`); }, 'Submitted for approval — approvers notified')}><Send className="h-4 w-4" />Submit for approval</Button>}
           {r.can.approve && <Button size="sm" onClick={() => setReview(true)}><ShieldCheck className="h-4 w-4" />Review & decide</Button>}
@@ -295,7 +295,7 @@ export function ResearchForm() {
       </Section>
 
       <ReviewModal open={review} onOpenChange={setReview} r={r} onDone={() => { setReview(false); q.refetch(); }} />
-      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} title="Delete this draft?" body="The draft, its email records and attachments are deleted." danger confirmLabel="Delete" onConfirm={async () => { await del(`/research/${r.id}`); toast.success('Draft deleted'); nav('/research'); }} />
+      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} title={r.status === 'Draft' ? 'Delete this draft?' : 'Delete this research record?'} body={r.status === 'Draft' ? 'The draft, its email records and attachments are deleted.' : 'The research record and its attachments are deleted. If it became a lead, the lead and its email history are kept. A copy stays in the Activity Log.'} danger confirmLabel="Delete" onConfirm={async () => { await del(`/research/${r.id}`); toast.success('Research deleted'); nav('/research'); }} />
     </div>
   );
 }
@@ -307,8 +307,9 @@ export function FileChip({ f }: { f: { id: number; filename: string } }) {
 /* ------------------------------------------------------------------ email activities (shared with the lead profile) */
 
 const emptyEmail = (recipient = '') => ({ recipient, subject: '', content: '', sentAt: toLocalInput(new Date().toISOString()), replyStatus: 'Awaiting Response', replyContent: '', replyAt: '', outcome: '', followUpDate: '', remarks: '' });
-export function EmailActivities({ emails, canAdd, basePath, defaultRecipient, onChange }: { emails: any[]; canAdd: boolean; basePath: string; defaultRecipient?: string; onChange: () => void }) {
+export function EmailActivities({ emails, canAdd, basePath, defaultRecipient, onChange, canDelete }: { emails: any[]; canAdd: boolean; basePath: string; defaultRecipient?: string; onChange: () => void; canDelete?: (email: any) => boolean }) {
   const [open, setOpen] = useState(false);
+  const [removing, setRemoving] = useState<any | null>(null);
   const [edit, setEdit] = useState<any | null>(null);
   const [e, setE] = useState(emptyEmail(defaultRecipient));
   const [files, setFiles] = useState<File[]>([]);
@@ -335,7 +336,7 @@ export function EmailActivities({ emails, canAdd, basePath, defaultRecipient, on
         <article key={x.id} className="rounded-lg border border-border p-3 text-sm">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0"><p className="font-medium">{x.subject}</p><p className="text-xs text-subtle">To {x.recipient ?? '—'} · sent {fmtDateTime(x.sentAt)}{x.user ? ` by ${x.user}` : ''}</p></div>
-            <div className="flex shrink-0 items-center gap-1"><Badge tone={x.replyStatus === 'Replied' ? 'success' : x.replyStatus === 'Awaiting Response' ? 'warning' : 'neutral'}>{x.replyStatus}</Badge>{canAdd && <Button size="icon" variant="ghost" aria-label="Edit email record" onClick={() => start(x)}><Pencil className="h-4 w-4" /></Button>}</div>
+            <div className="flex shrink-0 items-center gap-1"><Badge tone={x.replyStatus === 'Replied' ? 'success' : x.replyStatus === 'Awaiting Response' ? 'warning' : 'neutral'}>{x.replyStatus}</Badge>{canAdd && <Button size="icon" variant="ghost" aria-label="Edit email record" onClick={() => start(x)}><Pencil className="h-4 w-4" /></Button>}{canDelete?.(x) && <Button size="icon" variant="ghost" className="text-danger" aria-label="Delete email record" onClick={() => setRemoving(x)}><Trash2 className="h-4 w-4" /></Button>}</div>
           </div>
           {x.content && <p className="mt-2 whitespace-pre-wrap break-words rounded bg-muted/40 p-2 text-xs">{x.content}</p>}
           {x.replyContent && <div className="mt-2 rounded border-l-4 border-l-success bg-success/5 p-2 text-xs"><p className="font-medium">Customer reply {x.replyAt ? `· ${fmtDateTime(x.replyAt)}` : ''}</p><p className="whitespace-pre-wrap break-words">{x.replyContent}</p></div>}
@@ -362,6 +363,8 @@ export function EmailActivities({ emails, canAdd, basePath, defaultRecipient, on
           </div>
         </div>
       </Modal>
+      <Confirm open={!!removing} onOpenChange={(o) => !o && setRemoving(null)} danger confirmLabel="Delete" title="Delete this email record?" body={`“${removing?.subject ?? ''}” and its attachments are removed from the history. A copy stays in the Activity Log.`}
+        onConfirm={async () => { try { await del(`${basePath}/${removing.id}`); toast.success('Email record deleted'); onChange(); } catch (err) { toast.error(errMsg(err)); throw err; } }} />
     </div>
   );
 }

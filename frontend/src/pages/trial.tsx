@@ -5,13 +5,13 @@
  * offer and approved closure. Every action is validated again by the API.
  */
 import { ReactNode, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CalendarClock, CheckCircle2, CircleDashed, ClipboardCopy, Lock, MessageCircle, Rocket, ShieldCheck, Wallet, XCircle } from 'lucide-react';
-import { get, post, put, ApiError } from '@/lib/api';
+import { AlertTriangle, CalendarClock, CheckCircle2, CircleDashed, ClipboardCopy, Lock, MessageCircle, Rocket, ShieldCheck, Trash2, Wallet, XCircle } from 'lucide-react';
+import { get, post, put, del, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, Textarea, statusTone } from '@/components/ui';
+import { Badge, Button, Card, Confirm, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, Textarea, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { cn, money, fmtDate, fmtDateTime, today } from '@/lib/utils';
@@ -27,6 +27,9 @@ export function TrialDetail() {
   const { id } = useParams();
   const tid = Number(id);
   const q = useQuery({ queryKey: ['trial', tid], queryFn: () => get<{ data: any }>(`/trials/${tid}`) });
+  const { can } = useAuth();
+  const nav = useNavigate();
+  const [confirmDelete, setConfirmDelete] = useState(false);
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   const t = q.data?.data;
   if (!t) return <div className="space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-24" /><Skeleton className="h-72" /></div>;
@@ -37,8 +40,11 @@ export function TrialDetail() {
       <PageHeader
         breadcrumbs={<span className="text-xs text-subtle"><Link to="/campaigns" className="hover:text-primary">Campaigns</Link> / <Link to={`/campaigns/${t.campaignId}?tab=trials`} className="hover:text-primary">{t.campaign.name}</Link></span>}
         title={<span className="flex flex-wrap items-center gap-2">{t.lead.name}<Badge tone={statusTone(t.status)}>{t.status}</Badge></span>}
+        actions={can('admin.delete') && t.status !== 'Paid active' ? <Button variant="outline" size="sm" className="text-danger" onClick={() => setConfirmDelete(true)}><Trash2 className="h-4 w-4" />Delete trial</Button> : undefined}
         description={<span>{t.referenceNo} · sales {t.names[t.salesOwnerId] ?? '—'} · marketing {t.names[t.marketingOwnerId] ?? '—'}{t.clientId && <> · <Link className="text-primary hover:underline" to={`/clients/${t.clientId}`}>Client record & timeline</Link></>}</span>}
       />
+      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} danger confirmLabel="Delete trial" title={`Delete trial ${t.referenceNo}?`} body="The trial record, its milestones and attachments are deleted. The lead, client and any projects are kept, and a copy stays in the Activity Log. This cannot be undone."
+        onConfirm={async () => { try { await del(`/trials/${t.id}`); toast.success('Trial deleted'); nav(`/campaigns/${t.campaignId}?tab=trials`); } catch (e) { toast.error(errMsg(e)); throw e; } }} />
       {t.dates && <DateStrip dates={t.dates} status={t.status} />}
       {t.status === 'Pending start' && <Activation t={t} refresh={refresh} />}
       <div className="grid gap-4 xl:grid-cols-3">

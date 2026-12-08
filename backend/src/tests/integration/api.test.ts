@@ -178,4 +178,55 @@ run('Dulan One API (integration)', () => {
     const limited = await request(app).get('/api/dashboard/company').set(as('designer'));
     expect(limited.body.data.finance).toBeNull();
   });
+  it('recycle bin: archive, restore and permanent delete are admin-controlled and logged', async () => {
+    const c = await prisma.client.create({ data: { referenceNo: 'DP-CL-T-BIN', name: 'Binned Client', status: 'Active' } });
+    // Non-administrators cannot open the bin or delete permanently.
+    expect((await request(app).get('/api/recycle-bin').set(as('sales1'))).status).toBe(403);
+    expect((await request(app).delete(`/api/r/clients/${c.id}?permanent=true`).set(as('mm'))).status).toBe(403);
+    // Move to the bin: hidden from the list, shown in the bin with who deleted it.
+    expect((await request(app).delete(`/api/r/clients/${c.id}`).set(as('admin'))).status).toBe(204);
+    const list = await request(app).get('/api/r/clients').set(as('admin')).query({ pageSize: 200 });
+    expect(list.body.data.some((x: { id: number }) => x.id === c.id)).toBe(false);
+    const summary = await request(app).get('/api/recycle-bin').set(as('admin'));
+    expect(summary.status).toBe(200);
+    expect(summary.body.data.find((x: { key: string }) => x.key === 'clients')?.count).toBeGreaterThan(0);
+    const bin = await request(app).get('/api/recycle-bin/clients').set(as('admin'));
+    const row = bin.body.data.find((x: { id: number }) => x.id === c.id);
+    expect(row).toMatchObject({ deletedBy: 'admin' });
+    expect(row.label).toContain('Binned Client');
+    // Restore brings it back.
+    expect((await request(app).post(`/api/r/clients/${c.id}/restore`).set(as('admin'))).status).toBe(200);
+    expect((await prisma.client.findUnique({ where: { id: c.id } }))?.archived).toBe(false);
+    // Permanent delete removes the row but keeps a copy in the activity log.
+    expect((await request(app).delete(`/api/r/clients/${c.id}?permanent=true`).set(as('admin'))).status).toBe(204);
+    expect(await prisma.client.findUnique({ where: { id: c.id } })).toBeNull();
+    const log = await request(app).get('/api/admin/audit').set(as('admin')).query({ entityType: 'clients', entityId: String(c.id) });
+    expect(log.body.data.map((l: { action: string }) => l.action)).toEqual(expect.arrayContaining(['clients.archived', 'clients.restored', 'clients.deleted']));
+    expect(log.body.data.find((l: { action: string }) => l.action === 'clients.deleted').details.snapshot.name).toBe('Binned Client');
+  });
+
+  it('delete guards: own account, ledger records and secrets in snapshots', async () => {
+    expect((await request(app).delete(`/api/r/users/${ids.admin}?permanent=true`).set(as('admin'))).status).toBe(422);
+    const u = await prisma.user.create({ data: { name: 'Temp User', email: 'temp@test.local', passwordHash: 'secret-hash', roleId: (await prisma.user.findUniqueOrThrow({ where: { id: ids.sales1 } })).roleId } });
+    expect((await request(app).delete(`/api/r/users/${u.id}?permanent=true`).set(as('admin'))).status).toBe(204);
+    const entry = await prisma.auditLog.findFirst({ where: { action: 'users.deleted', entityId: String(u.id) } });
+    expect(JSON.stringify(entry?.details)).not.toContain('secret-hash');
+    expect((entry?.details as { snapshot: { name: string } }).snapshot.name).toBe('Temp User');
+    const j = await prisma.journal.findFirst();
+    if (j) expect((await request(app).delete(`/api/r/journals/${j.id}?permanent=true`).set(as('admin'))).status).toBe(422);
+  });
+
+  it('activity log filters by kind, module and person; restricted to auditors', async () => {
+    expect((await request(app).get('/api/admin/audit').set(as('sales1'))).status).toBe(403);
+    const facets = await request(app).get('/api/admin/audit/facets').set(as('admin'));
+    expect(facets.status).toBe(200);
+    expect(facets.body.data.entityTypes.some((t: { value: string }) => t.value === 'clients')).toBe(true);
+    expect(facets.body.data.users.some((x: { id: number }) => x.id === ids.admin)).toBe(true);
+    const deleted = await request(app).get('/api/admin/audit').set(as('admin')).query({ kind: 'deleted', userId: ids.admin });
+    expect(deleted.body.total).toBeGreaterThan(0);
+    expect(deleted.body.data.every((l: { action: string; userId: number }) => l.action.endsWith('.deleted') && l.userId === ids.admin)).toBe(true);
+    const search = await request(app).get('/api/admin/audit').set(as('admin')).query({ q: 'clients' });
+    expect(search.body.total).toBeGreaterThan(0);
+  });
 });
+

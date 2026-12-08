@@ -94,6 +94,35 @@ pipelineRouter.put('/sales/leads/:id/emails/:emailId', route(async (req, res) =>
   res.json({ data: updated });
 }));
 
+pipelineRouter.delete('/sales/leads/:id/emails/:emailId', route(async (req, res) => {
+  const u = currentUser(req);
+  const lead = await scopedLead(u, intParam(req.params.id), 'leads.edit');
+  const e = await prisma.leadEmailActivity.findFirst({ where: { id: intParam(req.params.emailId, 'emailId'), leadId: lead.id } });
+  if (!e) throw notFound();
+  if (e.userId !== u.id && !can(u, 'admin.delete')) throw forbidden('Only the sender or an administrator can delete this email record.');
+  await prisma.$transaction(async (tx) => {
+    await tx.fileObject.updateMany({ where: { entityType: 'email_activity', entityId: e.id }, data: { deletedAt: new Date() } });
+    await tx.leadEmailActivity.delete({ where: { id: e.id } });
+    await activity(tx, 'lead', lead.id, u.id, `Email record “${e.subject}” deleted`, 'email');
+    await audit(tx, u.id, 'leads.email_deleted', 'leads', lead.id, { snapshot: e }, req.ip);
+  });
+  res.status(204).end();
+}));
+
+pipelineRouter.delete('/sales/leads/:id/calls/:callId', route(async (req, res) => {
+  const u = currentUser(req);
+  const lead = await scopedLead(u, intParam(req.params.id), 'leads.edit');
+  const c = await prisma.salesCall.findFirst({ where: { id: intParam(req.params.callId, 'callId'), leadId: lead.id } });
+  if (!c) throw notFound();
+  if (c.userId !== u.id && !can(u, 'admin.delete') && !can(u, 'sales.calls.review')) throw forbidden('Only the caller, a sales reviewer or an administrator can delete this call record.');
+  await prisma.$transaction(async (tx) => {
+    await tx.salesCall.delete({ where: { id: c.id } });
+    await activity(tx, 'lead', lead.id, u.id, `Call record of ${c.callAt.toISOString().slice(0, 16).replace('T', ' ')} (${c.outcome ?? '—'}) deleted`, 'call');
+    await audit(tx, u.id, 'leads.call_deleted', 'leads', lead.id, { snapshot: c }, req.ip);
+  });
+  res.status(204).end();
+}));
+
 const callSchema = z.object({
   callAt: z.string().datetime({ offset: true }), contactPerson: z.string().max(190).nullish(), duration: z.number().int().min(0).max(600).default(0), outcome: z.enum(CALL_OUTCOMES),
   customerResponse: z.string().max(4000).nullish(), requirements: z.string().max(4000).nullish(), objections: z.string().max(4000).nullish(), followUpDate: isoDate.nullish(), remarks: z.string().max(4000).nullish(),

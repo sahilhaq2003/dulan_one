@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { PERMISSIONS, validateWorkflow, DEFAULT_POLICIES, APPROVAL_TYPES, DEFAULT_INVOICE_TEMPLATE, invoiceTemplateSchema } from '@dulan/domain';
 import { TEMPLATE_SETTING, loadInvoiceTemplate, buildInvoiceContext, loadInvoiceForPdf, renderInvoicePdf, sampleInvoiceContext } from '../finance/pdf.js';
 import { env } from '../../config/env.js';
-import { prisma, route, intParam, notFound, badRequest, forbidden, pageQuery, paged } from '../../lib/core.js';
+import { prisma, route, intParam, notFound, badRequest, forbidden, pageQuery, paged, Prisma } from '../../lib/core.js';
 import { audit, setSetting, clearSettingsCache } from '../../lib/services.js';
 import { encrypt } from '../../lib/security.js';
 import { currentUser, requirePermission, invalidatePrincipal, staffOnly } from '../../middleware/auth.js';
@@ -237,10 +237,22 @@ adminRouter.get('/admin/integration-runs', requirePermission('admin.integrations
 // ------------------------------------------------------------------ audit log & jobs
 adminRouter.get('/admin/audit', requirePermission('admin.audit'), route(async (req, res) => {
   const q = pageQuery.parse(req.query);
-  const f = z.object({ entityType: z.string().optional(), entityId: z.string().optional(), userId: z.coerce.number().int().optional(), action: z.string().optional(), from: z.string().optional(), to: z.string().optional() }).parse(req.query);
-  const where = { entityType: f.entityType, entityId: f.entityId, userId: f.userId, action: f.action ? { contains: f.action } : undefined, createdAt: { gte: f.from ? new Date(f.from) : undefined, lte: f.to ? new Date(`${f.to}T23:59:59Z`) : undefined } };
+  const f = z.object({ entityType: z.string().optional(), entityId: z.string().optional(), userId: z.coerce.number().int().optional(), action: z.string().optional(), kind: z.enum(['created', 'updated', 'deleted', 'archived', 'restored']).optional(), from: z.string().optional(), to: z.string().optional() }).parse(req.query);
+  const and: Prisma.AuditLogWhereInput[] = [];
+  if (f.action) and.push({ action: { contains: f.action } });
+  if (f.kind) and.push({ action: { endsWith: `.${f.kind}` } });
+  if (q.q) and.push({ OR: [{ action: { contains: q.q } }, { entityType: { contains: q.q } }, { entityId: q.q }, { user: { name: { contains: q.q } } }] });
+  const where: Prisma.AuditLogWhereInput = { entityType: f.entityType || undefined, entityId: f.entityId || undefined, userId: f.userId, AND: and, createdAt: { gte: f.from ? new Date(f.from) : undefined, lte: f.to ? new Date(`${f.to}T23:59:59Z`) : undefined } };
   const [rows, total] = await Promise.all([prisma.auditLog.findMany({ where, include: { user: { select: { name: true } } }, orderBy: { createdAt: 'desc' }, skip: (q.page - 1) * q.pageSize, take: q.pageSize }), prisma.auditLog.count({ where })]);
   res.json(paged(rows, total, q.page, q.pageSize));
+}));
+/** Filter options for the activity log: modules (entity types) and people who have acted. */
+adminRouter.get('/admin/audit/facets', requirePermission('admin.audit'), route(async (_req, res) => {
+  const [types, users] = await Promise.all([
+    prisma.auditLog.groupBy({ by: ['entityType'], _count: true, orderBy: { entityType: 'asc' } }),
+    prisma.user.findMany({ where: { auditLogs: { some: {} } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+  ]);
+  res.json({ data: { entityTypes: types.map((t) => ({ value: t.entityType, count: t._count })), users } });
 }));
 adminRouter.get('/admin/jobs', requirePermission('admin.settings'), route(async (_req, res) => {
   const [counts, failed] = await Promise.all([prisma.job.groupBy({ by: ['status'], _count: true }), prisma.job.findMany({ where: { status: { in: ['FAILED', 'DEAD'] } }, orderBy: { createdAt: 'desc' }, take: 50 })]);

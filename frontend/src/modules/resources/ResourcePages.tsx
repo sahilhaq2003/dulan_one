@@ -3,9 +3,9 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, Download, Archive, Paperclip } from 'lucide-react';
+import { Plus, Download, Archive, Paperclip, Trash2, RotateCcw } from 'lucide-react';
 import { RESOURCE_MAP, ResourceDef, FieldDef } from '@dulan/domain';
-import { get, del, Paged } from '@/lib/api';
+import { get, del, post, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Input, Modal, PageHeader, Pagination, Select, Sheet, Skeleton, statusTone, ColumnDef } from '@/components/ui';
 import { money, fmtDate, fmtDateTime, titleCase } from '@/lib/utils';
@@ -69,8 +69,10 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
   const [sort, setSort] = useState<{ field: string; dir: 'asc' | 'desc' } | undefined>(def?.defaultSort);
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [creating, setCreating] = useState(!embedded && sp.get('new') === '1');
-  useEffect(() => { setPage(1); }, [key, q, filters]);
-  const query = { page, pageSize: 25, q: q || undefined, sort: sort?.field, dir: sort?.dir, ...presetFilters, ...filters };
+  const [showArchived, setShowArchived] = useState(false);
+  useEffect(() => { setPage(1); }, [key, q, filters, showArchived]);
+  useEffect(() => { setShowArchived(false); }, [key]);
+  const query = { page, pageSize: 25, q: q || undefined, sort: sort?.field, dir: sort?.dir, ...presetFilters, ...filters, archived: showArchived ? 'only' : undefined };
   const list = useQuery({ queryKey: ['r', key, query], queryFn: () => get<Paged<Record<string, unknown>>>(`/r/${key}`, query), enabled: !!def, placeholderData: keepPreviousData });
   const labels = useRefLabels(def, list.data?.data ?? []);
   if (!def) return <EmptyState title="Unknown section" />;
@@ -81,7 +83,8 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
   const Custom = CUSTOM_CREATE[key];
   const canCreate = !!def.permissions.create && can(def.permissions.create) && (!def.readOnly || !!Custom) && (def.key !== 'quotations' || !!Custom);
   const filterFields = def.fields.filter((f) => f.filter && f.type === 'select');
-  const open = (r: Record<string, unknown>) => (DETAIL_ROUTES[key] ? nav(DETAIL_ROUTES[key](r.id as number)) : setEditing(r));
+  const open = (r: Record<string, unknown>) => (DETAIL_ROUTES[key] && !showArchived ? nav(DETAIL_ROUTES[key](r.id as number)) : setEditing(r));
+  const canSeeArchived = (def.softDelete === 'archived' || def.softDelete === 'active') && (can('admin.delete') || (!!def.permissions.delete && can(def.permissions.delete)));
 
   return (
     <div>
@@ -97,11 +100,12 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
             {f.options!.filter(Boolean).map((o) => <option key={o} value={o}>{titleCase(o)}</option>)}
           </Select>
         ))}
+        {canSeeArchived && <Button variant={showArchived ? 'primary' : 'outline'} size="sm" onClick={() => setShowArchived((a) => !a)}><Trash2 className="h-4 w-4" />{showArchived ? 'Showing recycle bin' : 'Recycle bin'}</Button>}
         {embedded && canCreate && <Button size="sm" className="ml-auto" onClick={() => setCreating(true)}><Plus className="h-4 w-4" />Add</Button>}
       </div>
       {list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : (
         <DataTable columns={columns} rows={list.data?.data ?? []} loading={list.isLoading} onRowClick={open} sort={sort} onSort={(field) => setSort((s) => ({ field, dir: s?.field === field && s.dir === 'asc' ? 'desc' : 'asc' }))}
-          empty={<EmptyState title={`No ${def.plural.toLowerCase()} yet`} action={canCreate ? <Button size="sm" onClick={() => setCreating(true)}>Create the first one</Button> : undefined} />} />
+          empty={showArchived ? <EmptyState title="The recycle bin is empty" /> : <EmptyState title={`No ${def.plural.toLowerCase()} yet`} action={canCreate ? <Button size="sm" onClick={() => setCreating(true)}>Create the first one</Button> : undefined} />} />
       )}
       <div className="mt-3 flex justify-end"><Pagination page={page} pages={list.data?.pages ?? 1} onPage={setPage} /></div>
       <Modal open={creating} onOpenChange={(o) => { setCreating(o); if (!o && sp.get('new')) { sp.delete('new'); setSp(sp); } }} title={`New ${def.label.toLowerCase()}`} wide>
@@ -116,7 +120,6 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
 
 function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Record<string, unknown>; onChanged: () => void }) {
   const { can } = useAuth();
-  const [confirm, setConfirm] = useState(false);
   const editable = !def.readOnly && def.permissions.edit && can(def.permissions.edit);
   const entityType = { clients: 'client', leads: 'lead', employees: 'employee', research: 'research', suppliers: 'supplier', 'marketing-plans': 'marketing_plan', 'social-profiles': 'social_profile', proposals: 'proposal' }[def.key];
   return (
@@ -125,12 +128,40 @@ function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Rec
         <dl className="grid gap-3 sm:grid-cols-2">{def.fields.filter((f) => !f.sensitive || can(f.sensitive)).map((f) => <div key={f.name}><dt className="text-xs text-subtle">{f.label}</dt><dd className="text-sm">{renderValue(f, record[f.name])}</dd></div>)}</dl>
       )}
       {entityType && <Card title={<span className="flex items-center gap-1.5"><Paperclip className="h-4 w-4" />Files</span>}><FilesPanel entityType={entityType} entityId={record.id as number} /></Card>}
-      {def.permissions.delete && can(def.permissions.delete) && (
-        <div className="border-t border-border pt-4">
-          <Button variant="outline" className="text-danger" onClick={() => setConfirm(true)}><Archive className="h-4 w-4" />{def.softDelete ? 'Archive' : 'Delete'}</Button>
-          <Confirm open={confirm} onOpenChange={setConfirm} danger title={`${def.softDelete ? 'Archive' : 'Delete'} this ${def.label.toLowerCase()}?`} body={def.softDelete ? 'It will be hidden from lists but kept with its history.' : 'This cannot be undone.'} onConfirm={async () => { await del(`/r/${def.key}/${record.id}`); toast.success('Done'); onChanged(); }} />
-        </div>
-      )}
+      <DeleteActions def={def} record={record} onChanged={onChanged} />
+    </div>
+  );
+}
+
+/**
+ * Recycle bin / restore / permanent delete. With the resource's delete permission a record
+ * is moved to the recycle bin (or deleted, for resources without a bin); administrators holding
+ * `admin.delete` can restore binned records and delete any record permanently.
+ * The server still enforces the business rules (e.g. posted ledger records are reversed, not erased).
+ */
+export function DeleteActions({ def, record, onChanged }: { def: ResourceDef; record: Record<string, unknown>; onChanged: () => void }) {
+  const { can } = useAuth();
+  const [dlg, setDlg] = useState<'bin' | 'permanent' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const admin = can('admin.delete');
+  const hasPerm = !def.readOnly && !!def.permissions.delete && can(def.permissions.delete);
+  const binnable = def.softDelete === 'archived' || def.softDelete === 'active';
+  const inBin = (def.softDelete === 'archived' && record.archived === true) || (def.softDelete === 'active' && record.active === false);
+  const canSoft = !!def.softDelete && !inBin && (hasPerm || admin);
+  const canRestore = binnable && inBin && (hasPerm || admin);
+  const canHardDelete = admin || (!def.softDelete && hasPerm);
+  if (!canSoft && !canHardDelete && !canRestore) return null;
+  const label = def.label.toLowerCase();
+  const run = async (fn: () => Promise<unknown>, msg: string) => {
+    try { await fn(); toast.success(msg); onChanged(); } catch (e) { toast.error((e as Error).message); throw e; }
+  };
+  return (
+    <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+      {canRestore && <Button variant="outline" loading={busy} onClick={async () => { setBusy(true); try { await run(() => post(`/r/${def.key}/${record.id}/restore`), 'Restored'); } catch { /* toast shown */ } finally { setBusy(false); } }}><RotateCcw className="h-4 w-4" />Restore</Button>}
+      {canSoft && <Button variant="outline" className="text-danger" onClick={() => setDlg('bin')}>{binnable ? <Trash2 className="h-4 w-4" /> : <Archive className="h-4 w-4" />}{binnable ? 'Move to recycle bin' : 'Mark inactive'}</Button>}
+      {canHardDelete && <Button variant="outline" className="text-danger" onClick={() => setDlg('permanent')}><Trash2 className="h-4 w-4" />{def.softDelete ? 'Delete forever' : 'Delete'}</Button>}
+      <Confirm open={dlg === 'bin'} onOpenChange={(o) => !o && setDlg(null)} danger confirmLabel={binnable ? 'Move to recycle bin' : 'Mark inactive'} title={binnable ? `Move this ${label} to the recycle bin?` : `Mark this ${label} inactive?`} body={binnable ? 'It is hidden from lists but keeps its history. It can be restored from the recycle bin.' : 'It stays on record but is marked inactive.'} onConfirm={() => run(() => del(`/r/${def.key}/${record.id}`), binnable ? 'Moved to the recycle bin' : 'Marked inactive')} />
+      <Confirm open={dlg === 'permanent'} onOpenChange={(o) => !o && setDlg(null)} danger confirmLabel="Delete forever" title={`Permanently delete this ${label}?`} body={`The ${label} and its attached files are removed for good. Dependent details go with it; records that must be kept (such as invoices or ledger entries) block the delete. A read-only copy stays in the Activity Log. This cannot be undone.`} onConfirm={() => run(() => del(`/r/${def.key}/${record.id}${def.softDelete ? '?permanent=true' : ''}`), 'Deleted permanently')} />
     </div>
   );
 }

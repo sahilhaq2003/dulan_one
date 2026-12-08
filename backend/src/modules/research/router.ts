@@ -105,7 +105,7 @@ researchRouter.get('/research/:id', route(async (req, res) => {
     data: {
       ...r, files, names, campaigns, duplicates: dup,
       emails: r.emails.map((e) => ({ ...e, user: e.userId ? names[e.userId] : null, files: emailFiles.filter((f) => f.entityId === e.id) })),
-      can: { edit: own && EDITABLE.includes(r.status), submit: own && EDITABLE.includes(r.status), approve: isApprover(u) && r.status === 'Pending Approval' && (!own || u.isAdmin), addEmail: (own || isReviewer(u)) && r.status !== 'Rejected', remove: own && r.status === 'Draft' },
+      can: { edit: own && EDITABLE.includes(r.status), submit: own && EDITABLE.includes(r.status), approve: isApprover(u) && r.status === 'Pending Approval' && (!own || u.isAdmin), addEmail: (own || isReviewer(u)) && r.status !== 'Rejected', remove: (own && r.status === 'Draft') || can(u, 'admin.delete') },
     },
   });
 }));
@@ -131,10 +131,14 @@ researchRouter.put('/research/:id', route(async (req, res) => {
 researchRouter.delete('/research/:id', route(async (req, res) => {
   const u = currentUser(req);
   const r = await load(u, intParam(req.params.id));
-  if (r.researcherId !== u.id || r.status !== 'Draft') throw unprocessable('Only your own drafts can be deleted.');
+  const admin = can(u, 'admin.delete');
+  if (!admin && (r.researcherId !== u.id || r.status !== 'Draft')) throw unprocessable('Only your own drafts can be deleted.');
   await prisma.$transaction(async (tx) => {
-    await tx.fileObject.updateMany({ where: { OR: [{ entityType: 'lead_research', entityId: r.id }, { entityType: 'email_activity', entityId: { in: r.emails.map((e) => e.id) } }] }, data: { deletedAt: new Date() } });
-    await tx.leadEmailActivity.deleteMany({ where: { researchId: r.id } });
+    // Emails that already belong to a lead stay on the lead (only the link to the research is cleared).
+    const ownEmails = r.emails.filter((e) => !e.leadId).map((e) => e.id);
+    await tx.fileObject.updateMany({ where: { OR: [{ entityType: 'lead_research', entityId: r.id }, { entityType: 'email_activity', entityId: { in: ownEmails } }] }, data: { deletedAt: new Date() } });
+    await tx.leadEmailActivity.deleteMany({ where: { id: { in: ownEmails } } });
+    if (r.lead) await activity(tx, 'lead', r.lead.id, u.id, `Research ${r.referenceNo} was deleted by an administrator; the lead and its history are kept.`, 'research');
     await tx.leadResearch.delete({ where: { id: r.id } });
     await audit(tx, u.id, 'research.deleted', 'lead_research', r.id, { companyName: r.companyName }, req.ip);
   });

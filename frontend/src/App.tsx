@@ -3,12 +3,13 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { AppShell } from '@/layouts/AppShell';
 import { Spinner, EmptyState } from '@/components/ui';
 import { LoginPage, ResetPasswordPage, PublicPayPage } from '@/pages/auth';
 
 // Route-level code splitting: each area loads on first visit.
 const L = <T extends Record<string, unknown>>(f: () => Promise<T>, name: keyof T) => lazy(async () => ({ default: (await f())[name] as React.ComponentType }));
+// The signed-in shell (sidebar, live updates) loads after login, keeping the login page light on phones.
+const AppShell = lazy(() => import('@/layouts/AppShell').then((m) => ({ default: m.AppShell })));
 const dash = () => import('@/pages/dashboard');
 const roleDash = () => import('@/pages/roleDashboards');
 const appr = () => import('@/pages/approvals');
@@ -28,6 +29,7 @@ const train = () => import('@/pages/training');
 const research = () => import('@/pages/research');
 const leadProfile = () => import('@/pages/leadProfile');
 const leadDash = () => import('@/pages/leadDashboards');
+const activityLog = () => import('@/pages/activityLog');
 
 const P = {
   Home: L(roleDash, 'HomeDashboard'), CompanyDashboard: L(dash, 'CompanyDashboard'), MyWorkspace: L(dash, 'MyWorkspace'), Notifications: L(dash, 'NotificationsPage'),
@@ -38,7 +40,7 @@ const P = {
   Social: L(social, 'SocialOverview'), Calendar: L(social, 'ContentCalendar'), Content: L(social, 'ContentDetail'), Publishing: L(social, 'PublishingQueue'), Ads: L(social, 'AdBudgets'), SocialReports: L(social, 'SocialReports'),
   Finance: L(fin, 'FinanceHome'), Journal: L(fin, 'JournalDetail'), Invoices: L(fin, 'InvoicesPage'), NewInvoice: L(fin, 'NewInvoicePage'), Invoice: L(fin, 'InvoiceDetail'), Payments: L(fin, 'PaymentsPage'), Expenses: L(fin, 'ExpensesPage'), Payroll: L(fin, 'PayrollPage'), TeamPayments: L(fin, 'TeamPaymentsPage'), FinReports: L(fin, 'FinancialReports'),
   Documents: L(comp, 'DocumentsPage'), Chat: L(comp, 'ChatPage'), Reports: L(comp, 'ReportsCentre'),
-  Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(adm, 'AuditAdmin'), Settings: L(adm, 'SettingsAdmin'),
+  Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(activityLog, 'ActivityLogPage'), RecycleBin: L(activityLog, 'RecycleBinPage'), Settings: L(adm, 'SettingsAdmin'),
   Portal: L(portal, 'PortalOverview'), PortalContent: L(portal, 'PortalContent'),
   Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'), LeadProfile: L(leadProfile, 'LeadProfile'), LeadManagement: L(leadDash, 'LeadManagementDashboard'), MyLeads: L(leadDash, 'MyLeadsDashboard'), Research: L(research, 'ResearchHome'), ResearchForm: L(research, 'ResearchForm'),
   ResourceList: L(res, 'ResourceListPage'), ResourceDetail: L(res, 'ResourceDetailPage'), Account: L(auth, 'AccountPage'),
@@ -122,6 +124,7 @@ export default function App() {
                 <Route path="admin/workflows" element={S(<P.Workflows />, 'admin.workflows')} />
                 <Route path="admin/integrations" element={S(<P.Integrations />, 'admin.integrations')} />
                 <Route path="admin/audit" element={S(<P.Audit />, 'admin.audit')} />
+                <Route path="admin/recycle-bin" element={S(<P.RecycleBin />, 'admin.delete')} />
                 <Route path="admin/settings" element={S(<P.Settings />, 'admin.settings')} />
                 <Route path="portal" element={<P.Portal />} />
                 <Route path="portal/content/:id" element={<P.PortalContent />} />

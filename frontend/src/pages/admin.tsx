@@ -114,22 +114,6 @@ export function IntegrationsAdmin() {
   );
 }
 
-export function AuditAdmin() {
-  const [page, setPage] = useState(1);
-  const [f, setF] = useState({ action: '', entityType: '', from: '', to: '' });
-  const q = useQuery({ queryKey: ['audit', page, f], queryFn: () => get<Paged<any>>('/admin/audit', { page, pageSize: 50, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) }) });
-  const [detail, setDetail] = useState<any>(null);
-  return (
-    <div className="space-y-4">
-      <PageHeader title="Audit logs" description={`${q.data?.total ?? '…'} entries`} />
-      <div className="flex flex-wrap gap-2"><Input placeholder="Action contains…" value={f.action} onChange={(e) => setF({ ...f, action: e.target.value })} className="max-w-xs" aria-label="Action" /><Input placeholder="Entity type" value={f.entityType} onChange={(e) => setF({ ...f, entityType: e.target.value })} className="max-w-[160px]" aria-label="Entity type" /><Input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className="w-auto" aria-label="From" /><Input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className="w-auto" aria-label="To" /></div>
-      <DataTable loading={q.isLoading} rows={q.data?.data ?? []} onRowClick={setDetail} columns={[{ key: 'createdAt', header: 'When', cell: (r) => fmtDateTime(r.createdAt) }, { key: 'user', header: 'User', cell: (r) => r.user?.name ?? 'System' }, { key: 'action', header: 'Action' }, { key: 'entity', header: 'Record', cell: (r) => `${r.entityType} ${r.entityId ?? ''}` }, { key: 'ip', header: 'IP', cell: (r) => r.ip ?? '' }]} />
-      <Pagination page={page} pages={q.data?.pages ?? 1} onPage={setPage} />
-      <Modal wide open={!!detail} onOpenChange={(o) => !o && setDetail(null)} title={detail?.action ?? ''}><pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(detail?.details, null, 2)}</pre></Modal>
-    </div>
-  );
-}
-
 const SETTING_HELP: Record<string, string> = {
   'company.name': 'Legal company name on invoices and reports', 'invoice.bank.account': 'Bank account printed on invoices', 'tax.vatEnabled': '1 to allow VAT on invoices (requires tax.vatNumber)', 'tax.vatRate': 'Default VAT %',
   'payroll.epfEmployeePct': 'EPF employee %', 'payroll.epfEmployerPct': 'EPF employer %', 'payroll.etfEmployerPct': 'ETF employer %', 'system.timezone': 'Default timezone', 'time.allowOverlappingEntries': 'true to allow overlapping time entries',

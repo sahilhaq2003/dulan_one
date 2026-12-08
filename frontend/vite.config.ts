@@ -25,7 +25,9 @@ export default defineConfig({
   build: {
     sourcemap: false,
     chunkSizeWarningLimit: 900,
-    rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom', 'react-router-dom'], charts: ['recharts'], query: ['@tanstack/react-query'] } } },
+    // Only always-needed libraries get a fixed chunk. Recharts is left to the lazy dashboard
+    // chunks — a manual "charts" chunk made every page (even login) preload ~425 kB.
+    rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom', 'react-router-dom'], query: ['@tanstack/react-query'] } } },
   },
   test: { environment: 'jsdom', setupFiles: ['./src/test-setup.ts'] },
 } as never);
