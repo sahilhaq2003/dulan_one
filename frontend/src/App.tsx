@@ -25,6 +25,7 @@ const auth = () => import('@/pages/auth');
 const camp = () => import('@/pages/campaigns');
 const trial = () => import('@/pages/trial');
 const train = () => import('@/pages/training');
+const research = () => import('@/pages/research');
 
 const P = {
   Home: L(roleDash, 'HomeDashboard'), CompanyDashboard: L(dash, 'CompanyDashboard'), MyWorkspace: L(dash, 'MyWorkspace'), Notifications: L(dash, 'NotificationsPage'),
@@ -37,7 +38,7 @@ const P = {
   Documents: L(comp, 'DocumentsPage'), Chat: L(comp, 'ChatPage'), Reports: L(comp, 'ReportsCentre'),
   Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(adm, 'AuditAdmin'), Settings: L(adm, 'SettingsAdmin'),
   Portal: L(portal, 'PortalOverview'), PortalContent: L(portal, 'PortalContent'),
-  Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'),
+  Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'), Research: L(research, 'ResearchHome'), ResearchForm: L(research, 'ResearchForm'),
   ResourceList: L(res, 'ResourceListPage'), ResourceDetail: L(res, 'ResourceDetailPage'), Account: L(auth, 'AccountPage'),
 };
 
@@ -65,7 +66,7 @@ export default function App() {
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/pay/:token" element={<PublicPayPage />} />
               <Route element={<Protected><AppShell /></Protected>}>
-                <Route index element={S(<P.Home />, 'dashboard.view')} />
+                <Route index element={S(<P.Home />)} />
                 <Route path="me" element={S(<P.MyWorkspace />)} />
                 <Route path="account" element={<P.Account />} />
                 <Route path="notifications" element={<P.Notifications />} />
@@ -79,6 +80,8 @@ export default function App() {
                 <Route path="campaigns" element={S(<P.Campaigns />, 'campaigns.view')} />
                 <Route path="campaigns/:id" element={S(<P.Campaign />, 'campaigns.view')} />
                 <Route path="trials/:id" element={S(<P.Trial />, 'campaigns.view')} />
+                <Route path="research" element={S(<P.Research />)} />
+                <Route path="research/:id" element={S(<P.ResearchForm />)} />
                 <Route path="training" element={S(<P.Training />)} />
                 <Route path="training/:id" element={S(<P.TrainingEnrollment />)} />
                 <Route path="projects" element={S(<P.Projects />, 'projects.view')} />

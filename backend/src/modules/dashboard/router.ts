@@ -5,7 +5,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { outstanding, weightedPipeline, addDays, localDate } from '@dulan/domain';
-import { prisma, route, dec, toDec, dateOnly, ymd } from '../../lib/core.js';
+import { prisma, route, dec, toDec, dateOnly, ymd, forbidden } from '../../lib/core.js';
 import { currentUser, can, staffOnly } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { roleDashboardRouter } from './roles.js';
@@ -18,6 +18,8 @@ const TZ = 'Asia/Colombo';
 
 dashboardRouter.get('/dashboard/company', route(async (req, res) => {
   const u = currentUser(req);
+  // Company-wide figures need the dashboard permission (research executives do not have it).
+  if (!can(u, 'dashboard.view')) throw forbidden('The company dashboard is not part of your role.');
   const todayStr = localDate(new Date(), TZ);
   const q = z.object({ from: isoDate.default(`${todayStr.slice(0, 7)}-01`), to: isoDate.default(todayStr), departmentId: z.coerce.number().int().optional(), clientId: z.coerce.number().int().optional(), projectId: z.coerce.number().int().optional(), userId: z.coerce.number().int().optional() }).parse(req.query);
   const from = new Date(`${q.from}T00:00:00+05:30`), to = new Date(`${addDays(q.to, 1)}T00:00:00+05:30`);

@@ -17,6 +17,7 @@ export const PERMISSIONS = {
   'campaigns.view': 'View sales campaigns', 'campaigns.manage': 'Create & configure campaigns, templates and reassign leads',
   'trials.manage': 'Run 14-day trials (enrol, onboard, milestones, conversion requests)', 'trials.verify_payment': 'Verify trial ad-budget and conversion payments',
   'trials.close': 'Approve trial closures and reopen late replies',
+  'research.prospects': 'Lead research workspace (own research, submit to create leads)', 'research.review': 'View all lead research and researchers’ results',
   'training.view': 'Take assigned sales training', 'training.manage': 'Manage training programmes, assign and sign off trainees',
   'services.view': 'View service catalogue', 'services.manage': 'Manage services', 'packages.manage': 'Manage service packages',
   'projects.view': 'View projects', 'projects.create': 'Create projects', 'projects.edit': 'Edit projects', 'projects.delete': 'Archive projects',
@@ -48,6 +49,9 @@ export const ALL_PERMISSIONS = Object.keys(PERMISSIONS) as Permission[];
 export type Grant = { permission: string; scope: Scope };
 export interface RoleDef { key: string; name: string; grants: (string | [string, Scope])[] }
 
+/** Lead Research Executive: only their research workspace and personal basics — no company-wide data. */
+export const RESEARCHER_GRANTS: (string | [string, Scope])[] = ['research.prospects', 'time.track', 'leave.request', 'chat.use', 'training.view'];
+
 const staffBase: (string | [string, Scope])[] = [
   'dashboard.view', 'time.track', 'leave.request', 'chat.use', 'approvals.view', 'documents.view', 'finance.expenses.submit', 'training.view',
   ['projects.view', 'assigned'], ['projects.tasks.edit', 'assigned'], ['clients.view', 'assigned'], 'services.view',
@@ -56,14 +60,14 @@ const staffBase: (string | [string, Scope])[] = [
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: 'super_admin', name: 'Super Administrator', grants: ['*'] },
   { key: 'director', name: 'CEO or Director', grants: ALL_PERMISSIONS.filter((p) => p !== 'portal.access' && p !== 'social.content.client_review') },
-  { key: 'operations_manager', name: 'Operations Manager', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'clients.create', 'clients.edit', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.templates.manage', 'projects.finance.view', 'projects.risks.manage', 'projects.changes.manage', 'time.view_team', 'time.approve', 'time.reports', 'employees.view', 'leave.approve', 'social.view', 'reports.view', 'reports.export', 'services.manage', 'packages.manage', 'documents.manage', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage'] },
+  { key: 'operations_manager', name: 'Operations Manager', grants: [...staffBase, 'dashboard.finance', 'clients.view', 'clients.create', 'clients.edit', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.templates.manage', 'projects.finance.view', 'projects.risks.manage', 'projects.changes.manage', 'time.view_team', 'time.approve', 'time.reports', 'employees.view', 'leave.approve', 'social.view', 'reports.view', 'reports.export', 'services.manage', 'packages.manage', 'documents.manage', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage', 'research.review'] },
   { key: 'department_manager', name: 'Department Manager', grants: [...staffBase, ['projects.view', 'department'], ['projects.tasks.complete', 'department'], ['time.view_team', 'department'], ['time.approve', 'department'], ['employees.view', 'department'], ['leave.approve', 'department'], 'reports.view'] },
   { key: 'project_manager', name: 'Project Manager', grants: [...staffBase, 'clients.view', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.edit', 'projects.tasks.complete', 'projects.risks.manage', 'projects.changes.manage', 'projects.templates.manage', ['projects.finance.view', 'assigned'], ['time.view_team', 'team'], ['time.approve', 'team'], 'reports.view'] },
-  { key: 'marketing_manager', name: 'Marketing Manager', grants: [...staffBase, 'clients.view', 'clients.edit', 'leads.view', 'proposals.manage', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.complete', 'social.view', 'social.clients.manage', 'social.plans.manage', 'social.research.edit', 'social.research.approve', 'social.content.create', 'social.content.edit', 'social.content.approve', 'social.publish', 'social.ads.manage', 'social.reports.manage', 'social.ai.use', ['time.view_team', 'department'], ['time.approve', 'department'], 'reports.view', 'campaigns.view', 'trials.manage'] },
+  { key: 'marketing_manager', name: 'Marketing Manager', grants: [...staffBase, 'clients.view', 'clients.edit', 'leads.view', 'proposals.manage', 'projects.view', 'projects.create', 'projects.edit', 'projects.tasks.complete', 'social.view', 'social.clients.manage', 'social.plans.manage', 'social.research.edit', 'social.research.approve', 'social.content.create', 'social.content.edit', 'social.content.approve', 'social.publish', 'social.ads.manage', 'social.reports.manage', 'social.ai.use', ['time.view_team', 'department'], ['time.approve', 'department'], 'reports.view', 'campaigns.view', 'trials.manage', 'research.review'] },
   { key: 'account_manager', name: 'Account Manager', grants: [...staffBase, ['clients.view', 'assigned'], ['clients.edit', 'assigned'], ['projects.view', 'assigned'], 'social.view', 'social.content.edit', 'social.content.approve', 'social.reports.manage', 'proposals.manage', 'quotations.manage'] },
-  { key: 'sales_manager', name: 'Sales Manager', grants: [...staffBase, 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.import', 'clients.view', 'clients.create', 'sales.pipeline.view', 'sales.deals.manage', 'sales.calls.log', 'sales.calls.review', 'sales.commissions.view', 'sales.targets.manage', 'quotations.manage', 'proposals.manage', ['time.view_team', 'team'], 'reports.view', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage'] },
+  { key: 'sales_manager', name: 'Sales Manager', grants: [...staffBase, 'leads.view', 'leads.create', 'leads.edit', 'leads.delete', 'leads.import', 'clients.view', 'clients.create', 'sales.pipeline.view', 'sales.deals.manage', 'sales.calls.log', 'sales.calls.review', 'sales.commissions.view', 'sales.targets.manage', 'quotations.manage', 'proposals.manage', ['time.view_team', 'team'], 'reports.view', 'campaigns.view', 'campaigns.manage', 'trials.manage', 'trials.close', 'training.manage', 'research.review'] },
   { key: 'sales_executive', name: 'Sales Executive', grants: [...staffBase, ['leads.view', 'own'], 'leads.create', ['leads.edit', 'own'], 'sales.pipeline.view', 'sales.calls.log', ['sales.commissions.view', 'own'], ['quotations.manage', 'own'], ['proposals.manage', 'own'], 'campaigns.view', ['trials.manage', 'own']] },
-  { key: 'research_executive', name: 'Research Executive', grants: [...staffBase, 'social.view', 'social.research.edit', 'social.ai.use', 'campaigns.view', ['leads.view', 'own'], 'leads.create'] },
+  { key: 'research_executive', name: 'Lead Research Executive', grants: RESEARCHER_GRANTS },
   { key: 'graphic_designer', name: 'Graphic Designer', grants: [...staffBase, 'social.view', 'social.content.edit', 'social.ai.use'] },
   { key: 'content_creator', name: 'Content Creator', grants: [...staffBase, 'social.view', 'social.content.create', 'social.content.edit', 'social.ai.use'] },
   { key: 'video_editor', name: 'Video Editor', grants: [...staffBase, 'social.view', 'social.content.edit'] },
@@ -98,6 +102,20 @@ export const GRANT_UPGRADES: { id: string; grants: Record<string, (string | [str
       video_editor: ['training.view'], software_developer: ['training.view'], employee: ['training.view'], intern: ['training.view'],
     },
   },
+];
+
+/** Additional grants for the researcher upgrade (added once, like GRANT_UPGRADES). */
+GRANT_UPGRADES.push({
+  id: '2026-12-lead-research',
+  grants: { director: ['research.review'], operations_manager: ['research.review'], sales_manager: ['research.review'], marketing_manager: ['research.review'] },
+});
+
+/**
+ * One-time role replacements: the role's grants are replaced by exactly this
+ * list (recorded so it never runs twice and later admin edits are kept).
+ */
+export const ROLE_RESETS: { id: string; role: string; grants: (string | [string, Scope])[] }[] = [
+  { id: '2026-12-researcher-workspace', role: 'research_executive', grants: RESEARCHER_GRANTS },
 ];
 
 /** Legacy role name → new role key (legacy roles table had 7 roles). */

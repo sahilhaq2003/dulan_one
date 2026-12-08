@@ -16,11 +16,12 @@ import { get } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Card, EmptyState, ErrorState, Kpi, PageHeader, SectionTitle, Skeleton, statusTone } from '@/components/ui';
 import { cn, money, fmtDate, fmtDateTime, titleCase } from '@/lib/utils';
+import { ResearchHome } from './research';
 import { AttentionPanel, Alert, CompanyDashboard, KpiGrid, MyWorkspace, QuickAction, QuickActions, ViewAll, firstName, greeting, plural } from './dashboard';
 
 /* ------------------------------------------------------------- registry */
 
-type Kind = 'finance' | 'sales' | 'marketing' | 'projects' | 'hr' | 'company' | 'workspace';
+type Kind = 'finance' | 'sales' | 'marketing' | 'projects' | 'hr' | 'company' | 'workspace' | 'research';
 const DASHBOARDS: { kind: Kind; label: string; title: string; icon: LucideIcon; permission: string }[] = [
   { kind: 'company', label: 'Company overview', title: 'Company overview', icon: Building2, permission: 'dashboard.view' },
   { kind: 'finance', label: 'Accounts', title: 'Accounts dashboard', icon: Landmark, permission: 'finance.view' },
@@ -29,6 +30,7 @@ const DASHBOARDS: { kind: Kind; label: string; title: string; icon: LucideIcon; 
   { kind: 'projects', label: 'Projects', title: 'Projects dashboard', icon: FolderKanban, permission: 'projects.view' },
   { kind: 'hr', label: 'People & HR', title: 'People & HR dashboard', icon: Users, permission: 'employees.view' },
   { kind: 'workspace', label: 'My workspace', title: 'My workspace', icon: UserCircle, permission: 'time.track' },
+  { kind: 'research', label: 'Research', title: 'Research dashboard', icon: Target, permission: 'research.prospects' },
 ];
 
 /** Which dashboard each built-in role lands on. Custom roles fall back to their permissions. */
@@ -36,12 +38,12 @@ export const ROLE_DASHBOARD: Record<string, Kind> = {
   super_admin: 'company', director: 'company', operations_manager: 'company',
   finance_officer: 'finance',
   sales_manager: 'sales', sales_executive: 'sales',
-  marketing_manager: 'marketing', account_manager: 'marketing', research_executive: 'marketing', graphic_designer: 'marketing', content_creator: 'marketing', video_editor: 'marketing',
+  marketing_manager: 'marketing', account_manager: 'marketing', research_executive: 'research', graphic_designer: 'marketing', content_creator: 'marketing', video_editor: 'marketing',
   project_manager: 'projects', department_manager: 'projects',
   hr_officer: 'hr',
   employee: 'workspace', software_developer: 'workspace', intern: 'workspace', external_contractor: 'workspace',
 };
-const FALLBACK_ORDER: Kind[] = ['finance', 'sales', 'projects', 'hr', 'marketing', 'workspace', 'company'];
+const FALLBACK_ORDER: Kind[] = ['finance', 'sales', 'projects', 'hr', 'marketing', 'research', 'workspace', 'company'];
 
 export function defaultDashboard(role: string | undefined, can: (p: string) => boolean): Kind {
   const mapped = role ? ROLE_DASHBOARD[role] : undefined;
@@ -70,7 +72,7 @@ export function HomeDashboard() {
           ))}
         </nav>
       )}
-      {current === 'company' ? <CompanyDashboard /> : current === 'workspace' ? <MyWorkspace /> : current === 'finance' ? <FinanceDashboard /> : current === 'sales' ? <SalesDashboard /> : current === 'marketing' ? <MarketingDashboard /> : current === 'projects' ? <ProjectsDashboard /> : <HrDashboard />}
+      {current === 'research' ? <ResearchHome embedded /> : current === 'company' ? <CompanyDashboard /> : current === 'workspace' ? <MyWorkspace /> : current === 'finance' ? <FinanceDashboard /> : current === 'sales' ? <SalesDashboard /> : current === 'marketing' ? <MarketingDashboard /> : current === 'projects' ? <ProjectsDashboard /> : <HrDashboard />}
     </div>
   );
 }

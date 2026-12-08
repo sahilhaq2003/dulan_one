@@ -162,7 +162,7 @@ export function TrainingEnrollmentPage() {
   const e = q.data?.data;
   const [selected, setSelected] = useState<number | null>(null);
   const modules: any[] = useMemo(() => e?.modules ?? [], [e]);
-  const current = useMemo(() => modules.find((m) => m.id === selected) ?? modules.find((m) => m.state === 'open') ?? modules.filter((m) => m.state === 'done').at(-1) ?? modules[0], [modules, selected]);
+  const current = useMemo(() => modules.find((m) => m.id === selected) ?? modules.find((m) => m.state === 'open') ?? modules.filter((m) => m.state === 'done').slice(-1)[0] ?? modules[0], [modules, selected]);
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   if (!e) return <div className="space-y-3"><Skeleton className="h-10 w-80" /><Skeleton className="h-96" /></div>;
   const isTrainee = me?.id === e.user.id;

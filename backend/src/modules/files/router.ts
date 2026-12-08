@@ -16,6 +16,7 @@ import { audit } from '../../lib/services.js';
 import { AuthUser, currentUser, can } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { canAccessTrial } from '../campaigns/service.js';
+import { canAccessResearchEntry } from '../research/router.js';
 
 // ------------------------------------------------------------------ storage driver
 export interface Storage { put(key: string, data: Buffer, mime: string): Promise<void>; get(key: string): Promise<Buffer>; }
@@ -59,6 +60,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
   // 14-day trial: signed agreement, payment proof, reports and closure evidence.
   if (entityType === 'trial') return !!entityId && canAccessTrial(u, entityId, write);
+  // Lead research: screenshots / emails proving outreach and replies.
+  if (entityType === 'research_entry') return !!entityId && canAccessResearchEntry(u, entityId, write);
   // Logos and images used by the invoice template (System Settings → Invoice template).
   if (entityType === 'invoice_template') return write ? can(u, 'admin.settings') : can(u, 'admin.settings') || can(u, 'finance.view');
   if (entityType === 'approval') {

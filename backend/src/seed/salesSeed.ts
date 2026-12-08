@@ -4,7 +4,7 @@
  * exist (matched by code / name / seed key) are left untouched so
  * management's edits are preserved on every deploy.
  */
-import { GRANT_UPGRADES, DEFAULT_CONTENT_TYPES } from '@dulan/domain';
+import { GRANT_UPGRADES, ROLE_RESETS, DEFAULT_CONTENT_TYPES } from '@dulan/domain';
 import { prisma, logger } from '../lib/core.js';
 import { PACKAGES, TEMPLATES, TRAINING_PROGRAM, TRAINING_MODULES, ADD_ONS } from './salesContent.js';
 
@@ -26,8 +26,27 @@ async function applyGrantUpgrades(): Promise<void> {
   }
 }
 
+/** One-time replacement of a role's grants (e.g. the focused Lead Research Executive role). */
+async function applyRoleResets(): Promise<void> {
+  for (const r of ROLE_RESETS) {
+    const key = `seed.role_reset.${r.id}`;
+    if (await prisma.setting.findUnique({ where: { key } })) continue;
+    const role = await prisma.role.findUnique({ where: { key: r.role } });
+    if (role) {
+      await prisma.$transaction([
+        prisma.rolePermission.deleteMany({ where: { roleId: role.id } }),
+        prisma.rolePermission.createMany({ data: r.grants.map((g) => (Array.isArray(g) ? { roleId: role.id, permission: g[0], scope: g[1] } : { roleId: role.id, permission: g, scope: 'all' })) }),
+        prisma.role.update({ where: { id: role.id }, data: { name: 'Lead Research Executive' } }),
+      ]);
+      logger.info({ role: r.role }, 'Role permissions replaced');
+    }
+    await prisma.setting.create({ data: { key, value: new Date().toISOString() } });
+  }
+}
+
 export async function seedSales(): Promise<void> {
   await applyGrantUpgrades();
+  await applyRoleResets();
 
   // Service category and industries used by the campaigns.
   const category = await prisma.serviceCategory.findFirst({ where: { name: 'Social media marketing' } });

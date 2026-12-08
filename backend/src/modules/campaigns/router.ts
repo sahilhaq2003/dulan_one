@@ -204,7 +204,7 @@ const intakeSchema = z.object({
 });
 
 /** Likely duplicates across leads and clients by normalised phone/email and exact business name. */
-async function findDuplicates(b: { name: string; phone?: string | null; email?: string | null }) {
+export async function findDuplicates(b: { name: string; phone?: string | null; email?: string | null }) {
   const keys = contactKeys({ email: b.email || null, phone: b.phone });
   const email = keys.find((k) => k.startsWith('e:'))?.slice(2);
   const phone9 = keys.find((k) => k.startsWith('p:'))?.slice(2);

@@ -10,13 +10,14 @@ export interface NavGroup { label: string; items: NavItem[] }
 
 export const NAVIGATION: NavGroup[] = [
   { label: 'Overview', items: [
-    { label: 'Dashboard', to: '/', icon: LayoutDashboard, permission: 'dashboard.view' },
+    { label: 'Dashboard', to: '/', icon: LayoutDashboard, permission: ['dashboard.view', 'research.prospects'] },
     { label: 'My Workspace', to: '/me', icon: UserCircle, permission: 'time.track' },
     { label: 'Notifications', to: '/notifications', icon: Bell },
     { label: 'Approval Centre', to: '/approvals', icon: CheckSquare, permission: 'approvals.view' },
     { label: 'Sales Training', to: '/training', icon: GraduationCap, permission: ['training.view', 'training.manage'] },
   ] },
   { label: 'Sales and Clients', items: [
+    { label: 'Lead Research', to: '/research', icon: Search, permission: ['research.prospects', 'research.review'] },
     { label: 'Campaigns', to: '/campaigns', icon: Rocket, permission: 'campaigns.view' },
     { label: 'Leads', to: '/r/leads', icon: Target, permission: 'leads.view' },
     { label: 'Sales Pipeline', to: '/sales/pipeline', icon: KanbanSquare, permission: 'sales.pipeline.view' },

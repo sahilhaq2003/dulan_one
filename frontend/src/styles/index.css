@@ -127,3 +127,9 @@ body { font-feature-settings: 'cv11', 'ss01'; }
 .stagger-children > *:nth-child(7) { animation-delay: 200ms; }
 .stagger-children > *:nth-child(8) { animation-delay: 230ms; }
 .stagger-children > *:nth-child(n+9) { animation-delay: 260ms; }
+
+/* iOS Safari zooms the whole page when a field with text under 16px is focused,
+   pushing forms (e.g. the login card) off-screen. Keep form text at 16px on phones. */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea { font-size: 16px !important; }
+}
