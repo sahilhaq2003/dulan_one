@@ -22,7 +22,7 @@ function applyTheme(t: Theme) {
 }
 
 export function AppShell() {
-  const { me, can, logout } = useAuth();
+  const { me, can, logout, reload: reloadMe } = useAuth();
   const nav = useNavigate();
   const loc = useLocation();
   const qc = useQueryClient();
@@ -49,11 +49,24 @@ export function AppShell() {
     const wire = () => {
       socket.on('notification', (n: { title: string; body: string; type?: string }) => { qc.invalidateQueries({ queryKey: ['notifications'] }); if (n.type === 'attendance.auto_clock_out') { qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['me-dashboard'] }); } toast(n.title, { description: n.body }); });
       socket.on('chat:message', () => qc.invalidateQueries({ queryKey: ['chat'] }));
+      // An administrator changed this user's role or its permissions: reload them without a sign-out.
+      socket.on('permissions:changed', () => { void reloadMe().then(() => qc.invalidateQueries()); toast.success('Your access has been updated'); });
     };
     wire();
     const off = onTokenChange((t) => { socket.disconnect(); if (t) { socket = io(API_ORIGIN || undefined, { path: '/api/realtime', auth: { token: t }, transports: ['websocket'] }); wire(); } });
     return () => { off(); socket.disconnect(); };
-  }, [qc]);
+  }, [qc, reloadMe]);
+
+  // Backup for missed push events: re-check permissions when the tab comes back after a minute or more.
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now();
+      else if (hiddenAt && Date.now() - hiddenAt > 60_000) void reloadMe();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [reloadMe]);
 
   const notifications = useQuery({ queryKey: ['notifications', 'bell'], queryFn: () => get<{ data: { id: number; title: string; body: string; link: string | null; readAt: string | null; createdAt: string }[]; unread: number }>('/notifications', { limit: 15 }), refetchInterval: 60_000 });
   const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<{ data: { elapsedSeconds: number; status: string; serverTime: string } | null }>('/time/timer'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });

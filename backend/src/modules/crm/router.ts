@@ -16,6 +16,7 @@ import { resourceDef, scopeWhere } from '../resources/router.js';
 import { createProject } from '../projects/service.js';
 import { notifyConverted } from '../pipeline/router.js';
 import { renderPackagePdf } from './packagePdf.js';
+import { canViewPackage } from '../files/router.js';
 
 export const crmRouter = Router();
 crmRouter.use(['/sales', '/subscriptions', '/packages', '/clients'], staffOnly);
@@ -210,8 +211,9 @@ crmRouter.get('/packages/:id/full', route(async (req, res) => {
 
 /** Client-ready package brochure PDF built from the package's details. */
 crmRouter.get('/packages/:id/pdf', route(async (req, res) => {
-  assertCan(currentUser(req), 'services.view');
-  const { pdf, filename } = await renderPackagePdf(intParam(req.params.id));
+  const id = intParam(req.params.id);
+  if (!(await canViewPackage(currentUser(req), id))) throw forbidden('You do not have access to this package.');
+  const { pdf, filename } = await renderPackagePdf(id);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.end(pdf);

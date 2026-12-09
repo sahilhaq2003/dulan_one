@@ -7,7 +7,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Download, FileSearch, Mail, Paperclip, Pencil, Phone, Plus, Search, Send, ShieldCheck, Trash2, Upload, XCircle } from 'lucide-react';
+import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, ChevronRight, Download, FileSearch, Mail, Megaphone, Package, Paperclip, Pencil, Phone, Plus, Search, Send, ShieldCheck, Trash2, Upload, XCircle } from 'lucide-react';
 import { RESEARCH_SERVICES, EMAIL_REPLY_STATUSES } from '@dulan/domain';
 import { api, get, post, put, del, download, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -73,6 +73,27 @@ export function ResearchGuide() {
 
 /* ------------------------------------------------------------------ list / dashboard */
 
+/** Shortcuts to the package catalogue and campaigns, shown when the role has been given access. */
+function SalesResources() {
+  const { can } = useAuth();
+  const links = [
+    can('services.view') && { to: '/r/packages', icon: Package, title: 'Service packages', body: 'Prices, features, brochures and documents to download' },
+    can('campaigns.view') && { to: '/campaigns', icon: Megaphone, title: 'Campaigns', body: 'Campaign packages, scripts and approved message templates' },
+  ].filter(Boolean) as { to: string; icon: typeof Package; title: string; body: string }[];
+  if (!links.length) return null;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {links.map((l) => (
+        <Link key={l.to} to={l.to} className="group flex items-center gap-3 rounded-lg border border-border bg-surface p-3 transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-sm">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"><l.icon className="h-5 w-5" aria-hidden /></span>
+          <span className="min-w-0 flex-1"><span className="block text-sm font-semibold group-hover:text-primary">{l.title}</span><span className="block truncate text-xs text-subtle">{l.body}</span></span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-subtle transition-transform group-hover:translate-x-0.5" aria-hidden />
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export function ResearchHome({ embedded }: { embedded?: boolean }) {
   const { me } = useAuth();
   const nav = useNavigate();
@@ -94,6 +115,7 @@ export function ResearchHome({ embedded }: { embedded?: boolean }) {
         description="Research potential customers, record any available contact activity, recommend the communication method and submit for approval."
         actions={<Button loading={busy} onClick={create}><Plus className="h-4 w-4" />Create new lead</Button>} />
       <ResearchGuide />
+      <SalesResources />
       {d?.reviewer && (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={scope === 'mine' ? 'primary' : 'outline'} onClick={() => setSp({ scope: 'mine' }, { replace: true })}>My research</Button>

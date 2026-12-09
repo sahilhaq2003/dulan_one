@@ -5,7 +5,7 @@ import { PERMISSIONS, validateWorkflow, DEFAULT_POLICIES, APPROVAL_TYPES, DEFAUL
 import { TEMPLATE_SETTING, loadInvoiceTemplate, buildInvoiceContext, loadInvoiceForPdf, renderInvoicePdf, sampleInvoiceContext } from '../finance/pdf.js';
 import { env } from '../../config/env.js';
 import { prisma, route, intParam, notFound, badRequest, forbidden, pageQuery, paged, Prisma } from '../../lib/core.js';
-import { audit, setSetting, clearSettingsCache } from '../../lib/services.js';
+import { audit, setSetting, clearSettingsCache, emitToUser } from '../../lib/services.js';
 import { encrypt } from '../../lib/security.js';
 import { currentUser, requirePermission, invalidatePrincipal, staffOnly } from '../../middleware/auth.js';
 import { createPasswordToken } from '../auth/router.js';
@@ -48,6 +48,7 @@ adminRouter.patch('/admin/users/:id', requirePermission('admin.users'), route(as
   const updated = await prisma.user.update({ where: { id }, data: { ...b, sessionVersion: b.active === false || b.roleId ? { increment: 1 } : undefined } });
   if (b.active === false) await prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
   invalidatePrincipal(id);
+  if (b.roleId || b.active !== undefined) emitToUser(id, 'permissions:changed', {});
   await audit(prisma, u.id, 'admin.user_updated', 'user', id, b, req.ip);
   res.json({ data: { id: updated.id, name: updated.name, active: updated.active, roleId: updated.roleId } });
 }));
@@ -93,7 +94,8 @@ adminRouter.put('/admin/roles/:id', requirePermission('admin.roles'), route(asyn
     prisma.rolePermission.deleteMany({ where: { roleId: id } }),
     prisma.role.update({ where: { id }, data: { name: b.name, description: b.description, permissions: { create: b.grants } } }),
   ]);
-  role.users.forEach((x) => invalidatePrincipal(x.id));
+  // Signed-in users of this role pick up the change at once (their browser reloads its permissions).
+  role.users.forEach((x) => { invalidatePrincipal(x.id); emitToUser(x.id, 'permissions:changed', { roleId: id }); });
   await audit(prisma, u.id, 'admin.role_updated', 'role', id, { before: role.permissions.map((p) => `${p.permission}:${p.scope}`), after: b.grants.map((g) => `${g.permission}:${g.scope}`) }, req.ip);
   res.json({ ok: true });
 }));

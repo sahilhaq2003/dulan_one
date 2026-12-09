@@ -159,10 +159,20 @@ function match(grant: string, perm: string): boolean {
   return grant.endsWith('.*') && perm.startsWith(grant.slice(0, -1));
 }
 
+/**
+ * Permissions that include another: holding any listed permission also grants the key.
+ * Managing services or packages is meaningless without seeing the catalogue, so either one
+ * gives catalogue access (menu, package list, package documents and brochure PDF).
+ */
+export const IMPLIED_BY: Record<string, string[]> = {
+  'services.view': ['services.manage', 'packages.manage'],
+};
+
 /** Widest scope the principal has for a permission, or null if denied. */
 export function scopeFor(p: Principal, perm: string): Scope | null {
   let best: Scope | null = null;
-  for (const g of p.grants) if (match(g.permission, perm) && (best === null || SCOPE_RANK[g.scope] > SCOPE_RANK[best])) best = g.scope;
+  const accepted = [perm, ...(IMPLIED_BY[perm] ?? [])];
+  for (const g of p.grants) if (accepted.some((a) => match(g.permission, a)) && (best === null || SCOPE_RANK[g.scope] > SCOPE_RANK[best])) best = g.scope;
   // Clients are always restricted to their own records, whatever a role says.
   if (best && p.kind === 'CLIENT') return 'own';
   return best;

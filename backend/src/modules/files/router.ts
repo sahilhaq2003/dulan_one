@@ -56,7 +56,19 @@ const ENTITY_RESOURCE: Record<string, string> = {
   package: 'packages',
 };
 
+/**
+ * Read access to a package (its brochure PDF and documents): catalogue access, or campaign access
+ * when the package is offered in a live campaign (campaign pages already show its details).
+ */
+export async function canViewPackage(u: AuthUser, packageId: number): Promise<boolean> {
+  if (u.kind === 'CLIENT') return false;
+  if (can(u, 'services.view')) return true;
+  if (!can(u, 'campaigns.view')) return false;
+  return (await prisma.campaignPackage.count({ where: { packageId, campaign: { status: { not: 'Archived' } } } })) > 0;
+}
+
 export async function canAccessEntity(u: AuthUser, entityType: string, entityId: number | null, write = false): Promise<boolean> {
+  if (entityType === 'package' && !write) return !!entityId && canViewPackage(u, entityId);
   if (entityType === 'user_avatar') return u.kind !== 'CLIENT' || entityId === u.id;
   if (entityType === 'folder' || entityType === 'orphan') return can(u, write ? 'documents.manage' : 'documents.view');
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');

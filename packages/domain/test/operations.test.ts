@@ -220,3 +220,14 @@ test('resources: every reference points at a defined resource; schemas validate'
   assert.equal(packageFields.price.default, '0');
   assert.equal(packageFields.discount.default, '0');
 });
+
+test('managing packages or services implies seeing the catalogue', () => {
+  const base = { id: 9, kind: 'STAFF' as const };
+  assert.equal(can({ ...base, grants: [{ permission: 'packages.manage', scope: 'all' }] }, 'services.view'), true);
+  assert.equal(can({ ...base, grants: [{ permission: 'services.manage', scope: 'all' }] }, 'services.view'), true);
+  assert.equal(can({ ...base, grants: [{ permission: 'research.prospects', scope: 'all' }] }, 'services.view'), false);
+  // The implication only widens catalogue viewing; it does not grant management.
+  assert.equal(can({ ...base, grants: [{ permission: 'services.view', scope: 'all' }] }, 'packages.manage'), false);
+  // Clients never gain catalogue access through it beyond their own scope.
+  assert.equal(scopeFor({ id: 1, kind: 'CLIENT', grants: [{ permission: 'packages.manage', scope: 'all' }] }, 'services.view'), 'own');
+});
