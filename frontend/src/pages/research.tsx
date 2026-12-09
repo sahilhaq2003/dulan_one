@@ -1,5 +1,5 @@
 /**
- * Lead research → initial email → recommended method → submit for approval.
+ * Lead research → optional email activity → recommended method → submit for approval.
  * Approvers (role permission `leads.approve`) approve / reject / request
  * corrections; approval creates the pipeline lead automatically.
  */
@@ -19,7 +19,7 @@ import { ProbabilityInput } from './leadProfile';
 const errMsg = (e: unknown) => (e instanceof ApiError && (e.details as { missing?: string[] })?.missing ? `Complete before submitting: ${(e.details as { missing: string[] }).missing.join(' · ')}` : (e as Error).message);
 const STATUS_TONE = (s: string) => (s === 'Pending Approval' || s === 'Corrections Requested' ? 'warning' : statusTone(s));
 const STATUS_HELP: Record<string, string> = {
-  Draft: 'Research the business, send and record the introductory email, choose the recommended communication method, then submit for approval.',
+  Draft: 'Research the business, add any available contact activity, choose the recommended communication method, then submit for approval.',
   'Pending Approval': 'Waiting for an approver. The lead is created in the sales pipeline automatically when it is approved.',
   'Corrections Requested': 'An approver asked for corrections — update the research and submit again.',
   Approved: 'Approved — the lead is in the sales pipeline and assigned.',
@@ -31,9 +31,9 @@ const METHOD_LABEL: Record<string, string> = { email: 'Continue email communicat
 
 const GUIDE_STEPS: { title: string; text: string }[] = [
   { title: 'Create a research record', text: 'Click “Create new lead”. One record per business — the system warns you if the business already exists in DP ONE.' },
-  { title: 'Business information', text: 'Enter the company, industry, contact person and how to reach them (email plus phone or WhatsApp), with the website and social links you checked.' },
+  { title: 'Business information', text: 'Enter the company, industry, contact person and a phone or WhatsApp number. Add an email address only when one is available, together with the website and social links you checked.' },
   { title: 'Business research', text: 'Describe the business, its current digital presence, the problems you observed, the opportunities, competitors and your verified findings. Tick the services that fit and set the priority.' },
-  { title: 'Send & record the introductory email', text: 'Send the email from your mailbox, then record it: recipient, subject, full text, time and attachments. No reply yet? Choose “Awaiting Response” — a reply is not required to submit.' },
+  { title: 'Record email activity when available', text: 'This step is optional. If you send an email, record the recipient, subject, full text, time and attachments. No reply yet? Choose “Awaiting Response”.' },
   { title: 'Recommend the communication method', text: 'Option A keeps the lead with the Lead Research Team by email; Option B forwards it to the Outbound Team for phone calls. Explain why — the approver makes the final decision.' },
   { title: 'Submit for approval', text: 'The approvers are notified. They approve, reject or request corrections. On approval the lead is created in the sales pipeline automatically and assigned — nothing is typed twice.' },
   { title: 'After approval', text: 'If the lead is assigned to you for email communication, manage it under “My Leads”: record every email and reply, update the follow-up date and the conversion probability.' },
@@ -91,7 +91,7 @@ export function ResearchHome({ embedded }: { embedded?: boolean }) {
   return (
     <div className="space-y-4">
       <PageHeader title={embedded ? `${hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'}, ${me?.name.split(' ')[0] ?? ''}` : 'Lead research'}
-        description="Research potential customers, record the introductory email and replies, recommend the communication method and submit for approval."
+        description="Research potential customers, record any available contact activity, recommend the communication method and submit for approval."
         actions={<Button loading={busy} onClick={create}><Plus className="h-4 w-4" />Create new lead</Button>} />
       <ResearchGuide />
       {d?.reviewer && (
@@ -203,7 +203,7 @@ export function ResearchForm() {
     await run(() => api('/files', { method: 'POST', body: fd }), 'Attachment uploaded');
     if (fileRef.current) fileRef.current.value = '';
   }
-  const businessDone = !!(f.companyName && f.companyName !== 'New research' && f.industry && f.contactPerson && f.email && (f.phone || f.whatsapp));
+  const businessDone = !!(f.companyName && f.companyName !== 'New research' && f.industry && f.contactPerson && (f.phone || f.whatsapp));
   const researchDone = !!(f.description && f.problems && f.findings && f.services?.length);
   return (
     <div className="space-y-4">
@@ -233,14 +233,14 @@ export function ResearchForm() {
       )}
       {dirty && <p className="text-xs text-warning">Unsaved changes</p>}
 
-      <Section step="1" title="Business information" done={businessDone} guide="Who the customer is and how to reach them. Use the business’s public details only. Company, industry, contact person, email and a phone or WhatsApp number are required. The system checks for existing leads and clients with the same name, phone or email.">
+      <Section step="1" title="Business information" done={businessDone} guide="Who the customer is and how to reach them. Use the business’s public details only. Company, industry, contact person and a phone or WhatsApp number are required. Email is optional. The system checks for existing leads and clients with the same name, phone or email.">
         <div className="grid gap-3 sm:grid-cols-2">
           {T('companyName', 'Company name', { required: true })}
           {T('industry', 'Industry', { required: true, placeholder: 'e.g. Hardware, Tourism, Retail' })}
           {T('businessType', 'Business type', { placeholder: 'e.g. Retail shop, Hotel, Distributor' })}
           {T('contactPerson', 'Contact person', { required: true })}
           {T('designation', 'Designation')}
-          {T('email', 'Email address', { type: 'email', required: true })}
+          {T('email', 'Email address (optional)', { type: 'email' })}
           {T('phone', 'Phone number', { type: 'tel', help: 'Phone or WhatsApp is required.' })}
           {T('whatsapp', 'WhatsApp number', { type: 'tel' })}
           {T('address', 'Business address', { area: true, wide: true })}
@@ -276,7 +276,7 @@ export function ResearchForm() {
         </div>
       </Section>
 
-      <Section step="3" title="Initial email communication" done={r.emails.length > 0} guide="Required before you can submit. Send the introductory email from your mailbox, then record it here exactly as sent, with the sent time and any attachment (screenshot or .eml/PDF). If the customer has not replied, keep “Awaiting Response” — a reply is not required. When a reply arrives, open the record and update the reply status, content and date. Add a new record for every further email so the full history is kept.">
+      <Section step="3" title="Email communication (optional)" done={r.emails.length > 0} guide="An email is not required to submit this research. If you send one, record it here exactly as sent, with the sent time and any attachment (screenshot or .eml/PDF). If the customer has not replied, keep “Awaiting Response”. When a reply arrives, update the reply status, content and date. Add a new record for every further email so the full history is kept.">
         <EmailActivities emails={r.emails} canAdd={r.can.addEmail} basePath={`/research/${r.id}/emails`} defaultRecipient={f.email} onChange={() => q.refetch()} />
       </Section>
 

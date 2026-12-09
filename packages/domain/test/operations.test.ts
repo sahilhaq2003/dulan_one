@@ -213,4 +213,10 @@ test('resources: every reference points at a defined resource; schemas validate'
   assert.equal(create.safeParse({ name: 'Acme', referenceNo: 'X' }).success, false, 'read-only field rejected');
   assert.equal(create.safeParse({}).success, false);
   assert.ok(buildSchema(RESOURCE_MAP.clients, 'update').safeParse({}).success);
+
+  const packageFields = Object.fromEntries(RESOURCE_MAP.packages.fields.map((f) => [f.name, f]));
+  assert.equal(packageFields.billingCycle.default, 'one-time');
+  assert.equal(packageFields.priceType.default, 'Fixed');
+  assert.equal(packageFields.price.default, '0');
+  assert.equal(packageFields.discount.default, '0');
 });

@@ -201,13 +201,11 @@ function submitProblems(r: Awaited<ReturnType<typeof load>>): string[] {
   if (!r.companyName || r.companyName === 'New research') p.push('Company name');
   if (!r.industry?.trim()) p.push('Industry');
   if (!r.contactPerson?.trim()) p.push('Contact person');
-  if (!r.email?.trim()) p.push('Email address');
   if (!r.phone?.trim() && !r.whatsapp?.trim()) p.push('Phone or WhatsApp number');
   if ((r.description ?? '').trim().length < 10) p.push('Business description');
   if ((r.problems ?? '').trim().length < 10) p.push('Identified business problems');
   if ((r.findings ?? '').trim().length < 10) p.push('Research findings');
   if (!Array.isArray(r.services) || !(r.services as unknown[]).length) p.push('At least one recommended service');
-  if (!r.emails.length) p.push('The introductory email (record it under “Initial email communication”)');
   if (!r.recommendedMethod) p.push('Recommended communication method');
   if ((r.methodReason ?? '').trim().length < 5) p.push('Reason for the recommended communication method');
   return p;

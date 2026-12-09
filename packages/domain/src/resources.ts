@@ -266,8 +266,8 @@ export const RESOURCES: ResourceDef[] = [
     fields: [
       f('code', 'Code', 'text', { list: true }), f('name', 'Package name', 'text', { required: true, list: true }), f('kind', 'Type', 'select', { options: ['standard', 'custom', 'promotional'], list: true, filter: true, default: 'standard' }),
       ref('clientId', 'Client (custom packages)', 'clients'), ref('industryId', 'Industry', 'industries', { filter: true }), f('serviceCategory', 'Service category', 'text', { list: true }), f('tier', 'Tier', 'text', { list: true }),
-      f('billingCycle', 'Billing', 'select', { options: ['one-time', 'weekly', 'monthly', 'quarterly', 'yearly'], list: true, filter: true }), f('priceType', 'Price type', 'select', { options: ['Fixed', 'From', 'Custom quote'] }),
-      f('price', 'Price (LKR)', 'money', { list: true }), f('discount', 'Discount (LKR)', 'money'), f('promoLabel', 'Promotion label', 'text'), f('validFrom', 'Valid from', 'date'), f('validUntil', 'Valid until', 'date'),
+      f('billingCycle', 'Billing', 'select', { options: ['one-time', 'weekly', 'monthly', 'quarterly', 'yearly'], list: true, filter: true, default: 'one-time' }), f('priceType', 'Price type', 'select', { options: ['Fixed', 'From', 'Custom quote'], default: 'Fixed' }),
+      f('price', 'Price (LKR)', 'money', { list: true, default: '0' }), f('discount', 'Discount (LKR)', 'money', { default: '0' }), f('promoLabel', 'Promotion label', 'text'), f('validFrom', 'Valid from', 'date'), f('validUntil', 'Valid until', 'date'),
       f('features', 'Included features', 'textarea'), f('idealFor', 'Ideal for', 'textarea'), f('exclusions', 'Exclusions', 'textarea'), f('terms', 'Terms', 'textarea'),
       f('deliverables', 'Monthly deliverables (JSON: [{"contentTypeKey":"static_post","quantity":12}])', 'json'),
       f('status', 'Status', 'select', { options: ['Active', 'Published', 'Inactive', 'Draft'], list: true, filter: true, default: 'Active' }),

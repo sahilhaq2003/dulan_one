@@ -78,7 +78,10 @@ function toPrismaData(def: ResourceDef, data: Record<string, unknown>, u: AuthUs
     const fd = def.fields.find((x) => x.name === k);
     if (!fd) continue;
     if (fd.sensitive && !can(u, fd.sensitive)) throw forbidden(`You cannot change ${fd.label}.`);
-    out[k] = convert(fd, v);
+    // A cleared form control is represented as null. For fields with an
+    // application default, null means "reset to the default" rather than an
+    // explicit database NULL (which would fail for non-nullable columns).
+    out[k] = v === null && fd.default !== undefined ? fd.default : convert(fd, v);
   }
   return out;
 }

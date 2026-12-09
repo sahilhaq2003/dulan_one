@@ -7,10 +7,10 @@ import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCopy, GraduationCap, Lock, PlayCircle, Plus, Trophy, Users2, X, XCircle } from 'lucide-react';
-import { get, post } from '@/lib/api';
+import { BookOpen, CheckCircle2, ChevronLeft, ChevronRight, ClipboardCopy, GraduationCap, Lock, PlayCircle, Plus, Trash2, Trophy, Users2, X, XCircle } from 'lucide-react';
+import { del, get, post } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
+import { Badge, Button, Card, Confirm, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { cn, fmtDate, fmtDateTime, today } from '@/lib/utils';
 import { copyText } from './campaigns';
@@ -75,6 +75,7 @@ function TeamTraining() {
   const nav = useNavigate();
   const q = useQuery({ queryKey: ['training', 'team'], queryFn: () => get<{ data: any[]; programs: any[] }>('/training/team') });
   const [assigning, setAssigning] = useState(false);
+  const [removing, setRemoving] = useState<any | null>(null);
   const rows = q.data?.data ?? [];
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   return (
@@ -88,15 +89,21 @@ function TeamTraining() {
       <div className="flex justify-end"><Button onClick={() => setAssigning(true)} disabled={!q.data?.programs.length}><Plus className="h-4 w-4" />Assign training</Button></div>
       {q.isLoading ? <Skeleton className="h-48" /> : !rows.length ? <EmptyState icon={<GraduationCap className="h-8 w-8" />} title="No one is in training" body="Assign the onboarding programme to new inbound and outbound sales reps." /> : (
         <div className="space-y-2">{rows.map((r) => (
-          <button key={r.id} type="button" onClick={() => nav(`/training/${r.id}`)} className="grid w-full gap-2 rounded-lg border border-border bg-surface p-3 text-left text-sm hover:border-primary/40 sm:grid-cols-12 sm:items-center">
-            <div className="sm:col-span-3"><p className="font-medium">{r.user.name}</p><p className="text-xs capitalize text-subtle">{r.track} · {r.program.title}</p></div>
-            <div className="flex items-center gap-2 sm:col-span-4"><ProgressBar pct={r.progressPct} /><span className="w-10 text-right text-xs tabular">{r.progressPct}%</span></div>
-            <div className="text-xs text-subtle sm:col-span-3">Due {fmtDate(r.dueDate)}{r.score != null ? ` · quiz avg ${r.score}%` : ''}</div>
-            <div className="sm:col-span-2 sm:text-right"><Badge tone={r.overdue ? 'danger' : statusTone(r.status)}>{r.overdue && r.status !== 'Completed' ? 'Overdue' : r.status}</Badge></div>
-          </button>
+          <div key={r.id} className="flex items-stretch gap-1 rounded-lg border border-border bg-surface p-1 hover:border-primary/40">
+            <button type="button" onClick={() => nav(`/training/${r.id}`)} className="grid min-w-0 flex-1 gap-2 rounded-md p-2 text-left text-sm sm:grid-cols-12 sm:items-center">
+              <div className="sm:col-span-3"><p className="font-medium">{r.user.name}</p><p className="text-xs capitalize text-subtle">{r.track} · {r.program.title}</p></div>
+              <div className="flex items-center gap-2 sm:col-span-4"><ProgressBar pct={r.progressPct} /><span className="w-10 text-right text-xs tabular">{r.progressPct}%</span></div>
+              <div className="text-xs text-subtle sm:col-span-3">Due {fmtDate(r.dueDate)}{r.score != null ? ` · quiz avg ${r.score}%` : ''}</div>
+              <div className="sm:col-span-2 sm:text-right"><Badge tone={r.overdue ? 'danger' : statusTone(r.status)}>{r.overdue && r.status !== 'Completed' ? 'Overdue' : r.status}</Badge></div>
+            </button>
+            {r.canUnassign && <Button type="button" size="icon" variant="ghost" className="self-center text-danger" aria-label={`Remove training assignment for ${r.user.name}`} onClick={() => setRemoving(r)}><Trash2 className="h-4 w-4" /></Button>}
+          </div>
         ))}</div>
       )}
       <AssignModal open={assigning} onOpenChange={setAssigning} programs={q.data?.programs ?? []} onDone={() => { setAssigning(false); q.refetch(); }} />
+      <Confirm open={!!removing} onOpenChange={(open) => !open && setRemoving(null)} danger confirmLabel="Remove assignment" title={`Remove ${removing?.user.name ?? ''} from training?`}
+        body="This removes the training assignment and any lesson progress recorded for it. You can assign the programme again later."
+        onConfirm={async () => { try { await del(`/training/enrollments/${removing!.id}`); toast.success('Training assignment removed'); setRemoving(null); await q.refetch(); } catch (e) { toast.error(errMsg(e)); } }} />
     </div>
   );
 }

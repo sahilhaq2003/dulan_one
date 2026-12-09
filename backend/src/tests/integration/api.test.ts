@@ -93,6 +93,56 @@ run('Dulan One API (integration)', () => {
     expect((await request(app).patch(`/api/r/leads/${b.body.data.id}`).set(as('sales1')).send({ notes: 'x' })).status).toBe(404);
   });
 
+  it('creates a service package when defaulted non-null fields are blank', async () => {
+    const r = await request(app).post('/api/r/packages').set(as('admin')).send({
+      name: 'Package with blank defaults',
+      billingCycle: null,
+      priceType: null,
+      price: null,
+      discount: null,
+      deliverables: [
+        { contentTypeKey: 'static_post', quantity: 10 },
+        { contentTypeKey: 'reel', quantity: 4 },
+      ],
+      status: 'Active',
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.data).toMatchObject({
+      name: 'Package with blank defaults',
+      billingCycle: 'one-time',
+      priceType: 'Fixed',
+      price: '0',
+      discount: '0',
+      deliverables: [
+        { contentTypeKey: 'static_post', quantity: 10 },
+        { contentTypeKey: 'reel', quantity: 4 },
+      ],
+    });
+  });
+
+  it('submits lead research without an email address or email activity', async () => {
+    const created = await request(app).post('/api/research').set(as('admin')).send({});
+    expect(created.status).toBe(201);
+    const researchId = created.body.data.id;
+    const updated = await request(app).put(`/api/research/${researchId}`).set(as('admin')).send({
+      companyName: 'Phone-only prospect',
+      industry: 'Retail',
+      contactPerson: 'Store Manager',
+      phone: '0771234567',
+      description: 'A retail business requiring a stronger digital presence.',
+      problems: 'The business has no active social media marketing presence.',
+      findings: 'The public business listing confirms the phone contact and location.',
+      services: ['Social Media Marketing'],
+      priority: 'Medium',
+      recommendedMethod: 'outbound',
+      methodReason: 'Only a telephone contact is currently available.',
+    });
+    expect(updated.status).toBe(200);
+    const submitted = await request(app).post(`/api/research/${researchId}/submit`).set(as('admin')).send({});
+    expect(submitted.status).toBe(200);
+    expect(submitted.body).toEqual({ ok: true });
+  });
+
   it('isolates client portal users from other clients and internal data', async () => {
     const mine = await request(app).get('/api/r/clients').set(as('portal'));
     expect(mine.body.data.map((c: { id: number }) => c.id)).toEqual([ids.client]);

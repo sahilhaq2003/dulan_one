@@ -46,7 +46,9 @@ function present(e: FullEnrollment, viewer: AuthUser) {
   return {
     id: e.id, status: e.status, track: e.track, startDate: ymd(e.startDate), dueDate: ymd(e.dueDate), score: e.score, submittedAt: e.submittedAt, completedAt: e.completedAt, reviewNotes: e.reviewNotes, reviewedAt: e.reviewedAt,
     user: e.user, program: { id: e.program.id, title: e.program.title, description: e.program.description, durationDays: e.program.durationDays, passMark: e.program.passMark },
-    progressPct: progressPct(modules.length, done.size), modules, days, canReview: reviewer && e.status === 'Awaiting review', overdue: !e.completedAt && ymd(e.dueDate)! < todayLocal(),
+    progressPct: progressPct(modules.length, done.size), modules, days, canReview: reviewer && e.status === 'Awaiting review',
+    canUnassign: can(viewer, 'training.manage') && (e.status !== 'Completed' || can(viewer, 'admin.delete')),
+    overdue: !e.completedAt && ymd(e.dueDate)! < todayLocal(),
   };
 }
 
@@ -167,8 +169,13 @@ trainingRouter.delete('/training/enrollments/:id', route(async (req, res) => {
   const e = await prisma.trainingEnrollment.findUnique({ where: { id: intParam(req.params.id) } });
   if (!e) throw notFound();
   if (e.status === 'Completed' && !can(u, 'admin.delete')) throw unprocessable('Completed training is kept as a record (an administrator can delete it).');
-  await prisma.trainingEnrollment.delete({ where: { id: e.id } });
-  await audit(prisma, u.id, 'training.unassigned', 'training', e.id, { userId: e.userId, programId: e.programId }, req.ip);
+  await prisma.$transaction(async (tx) => {
+    // Progress is cascade-deleted with the enrolment. Remove its notifications
+    // too, so the trainee is not left with a link to a deleted assignment.
+    await tx.notification.deleteMany({ where: { entityType: 'training', entityId: e.id } });
+    await tx.trainingEnrollment.delete({ where: { id: e.id } });
+    await audit(tx, u.id, 'training.unassigned', 'training', e.id, { userId: e.userId, programId: e.programId }, req.ip);
+  });
   res.status(204).end();
 }));
 
