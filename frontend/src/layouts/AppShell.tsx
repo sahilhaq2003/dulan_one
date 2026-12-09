@@ -10,6 +10,7 @@ import { get, post, put, getToken, onTokenChange, API_ORIGIN } from '@/lib/api';
 import { cn, fmtDateTime, duration } from '@/lib/utils';
 import { Button, DropdownMenu, Input, Skeleton } from '@/components/ui';
 import { ClockInPrompt } from '@/components/ClockInPrompt';
+import { playSignOut } from '@/lib/authTransition';
 
 type Theme = 'light' | 'dark' | 'system';
 // Chat code loads only when the panel is first opened.
@@ -182,7 +183,7 @@ export function AppShell() {
               { label: <span><span className="block font-medium">{me?.name}</span><span className="text-xs text-subtle">{me?.email}</span></span>, onSelect: () => nav('/account') },
               { label: 'Security & password', icon: <KeyRound className="h-4 w-4" />, onSelect: () => nav('/account') },
               'sep',
-              { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onSelect: () => { void logout().then(() => nav('/login')); } },
+              { label: 'Sign out', icon: <LogOut className="h-4 w-4" />, onSelect: () => { void playSignOut(logout, () => nav('/login')); } },
             ]} />
           </div>
         </header>

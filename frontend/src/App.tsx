@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from '@/lib/auth';
+import { AuthTransition } from '@/components/AuthTransition';
 import { Spinner, EmptyState } from '@/components/ui';
 import { LoginPage, ResetPasswordPage, PublicPayPage } from '@/pages/auth';
 
@@ -134,6 +135,7 @@ export default function App() {
           </Suspense>
         </BrowserRouter>
         <Toaster richColors closeButton position="top-right" />
+        <AuthTransition />
       </AuthProvider>
     </QueryClientProvider>
   );

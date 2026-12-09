@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Eye, EyeOff, ArrowLeft, ArrowRight, Loader2, ShieldCheck, Lock, Mail, AlertCircle, Building2, Briefcase, BarChart3, Shield } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
+import { playSignIn } from '@/lib/authTransition';
 import { api, get, post, setToken } from '@/lib/api';
 import { Button, Card, Field, Input, PageHeader, Textarea, ErrorState, Spinner } from '@/components/ui';
 import { money, fmtDate } from '@/lib/utils';
@@ -457,7 +458,7 @@ export function LoginPage() {
               try {
                 const r = await login(email, password, mfa ? otp : undefined);
                 if (r === 'mfa') setMfa(true);
-                else nav('/');
+                else { void playSignIn(); nav('/'); }
               } catch (err) {
                 setError((err as Error).message);
               } finally {

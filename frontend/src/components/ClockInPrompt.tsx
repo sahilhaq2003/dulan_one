@@ -7,6 +7,7 @@ import { post } from '@/lib/api';
 import { Button } from '@/components/ui';
 import { TZ } from '@/lib/utils';
 import { JUST_LOGGED_IN_KEY } from '@/lib/auth';
+import { useAuthTransition } from '@/lib/authTransition';
 
 type Attendance = { id: number; clockOutAt: string | null } | null;
 
@@ -23,12 +24,14 @@ export function ClockInPrompt({ name, attendance, loaded }: { name: string; atte
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
+  const transition = useAuthTransition();
   useEffect(() => {
-    if (!loaded || !justLoggedIn()) return;
+    // Wait for the sign-in animation to finish so the popup is seen, not hidden under it.
+    if (!loaded || transition || !justLoggedIn()) return;
     clearLoginFlag();
     if (attendance && !attendance.clockOutAt) return; // already clocked in
     setOpen(true);
-  }, [loaded, attendance]);
+  }, [loaded, attendance, transition]);
 
   useEffect(() => {
     if (!open) return;
