@@ -5,7 +5,7 @@
  */
 import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient, QueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Download, FileSearch, Mail, Paperclip, Pencil, Phone, Plus, Search, Send, ShieldCheck, Trash2, Upload, XCircle } from 'lucide-react';
 import { RESEARCH_SERVICES, EMAIL_REPLY_STATUSES } from '@dulan/domain';
@@ -164,9 +164,23 @@ function Section({ title, step, children, defaultOpen = true, done, guide }: { t
   );
 }
 
+/**
+ * After a delete: take the record out of every cached research list at once (no reload, no stale row),
+ * forget its detail query, then refresh lists and counts in the background.
+ */
+function dropResearchFromCache(qc: QueryClient, id: number) {
+  // Deferred so the detail page has unmounted and does not refetch a record that no longer exists.
+  window.setTimeout(() => qc.removeQueries({ queryKey: ['research', 'detail', String(id)] }), 0);
+  const isList = (key: readonly unknown[]) => key[0] === 'research' && key[1] !== 'detail';
+  qc.setQueriesData<{ data: { id: number }[]; total?: number }>({ predicate: (q) => isList(q.queryKey) }, (old) =>
+    old && Array.isArray(old.data) ? { ...old, data: old.data.filter((x) => x.id !== id), total: typeof old.total === 'number' ? Math.max(0, old.total - 1) : old.total } : old);
+  void qc.invalidateQueries({ predicate: (q) => isList(q.queryKey) || q.queryKey[0] === 'me-dashboard' || q.queryKey[0] === 'role-dashboard' });
+}
+
 export function ResearchForm() {
   const { id } = useParams();
   const nav = useNavigate();
+  const qc = useQueryClient();
   const q = useQuery({ queryKey: ['research', 'detail', id], queryFn: () => get<{ data: any }>(`/research/${id}`) });
   const r = q.data?.data;
   const [f, setF] = useState<F | null>(null);
@@ -295,7 +309,7 @@ export function ResearchForm() {
       </Section>
 
       <ReviewModal open={review} onOpenChange={setReview} r={r} onDone={() => { setReview(false); q.refetch(); }} />
-      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} title={r.status === 'Draft' ? 'Delete this draft?' : 'Delete this research record?'} body={r.status === 'Draft' ? 'The draft, its email records and attachments are deleted.' : 'The research record and its attachments are deleted. If it became a lead, the lead and its email history are kept. A copy stays in the Activity Log.'} danger confirmLabel="Delete" onConfirm={async () => { await del(`/research/${r.id}`); toast.success('Research deleted'); nav('/research'); }} />
+      <Confirm open={confirmDelete} onOpenChange={setConfirmDelete} title={r.status === 'Draft' ? 'Delete this draft?' : 'Delete this research record?'} body={r.status === 'Draft' ? 'The draft, its email records and attachments are deleted.' : 'The research record and its attachments are deleted. If it became a lead, the lead and its email history are kept. A copy stays in the Activity Log.'} danger confirmLabel="Delete" onConfirm={async () => { await del(`/research/${r.id}`); toast.success(r.status === 'Draft' ? 'Draft deleted' : 'Research deleted'); nav('/research'); dropResearchFromCache(qc, r.id); }} />
     </div>
   );
 }
