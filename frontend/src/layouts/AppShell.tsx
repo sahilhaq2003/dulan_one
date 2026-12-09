@@ -59,6 +59,8 @@ export function AppShell() {
   const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<{ data: { elapsedSeconds: number; status: string; serverTime: string } | null }>('/time/timer'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
   const attendance = useQuery({ queryKey: ['attendance-today'], queryFn: () => get<{ data: { id: number; workDate: string; clockOutAt: string | null } | null }>('/time/attendance/today'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
   const lastInteraction = useRef(Date.now());
+  const [navQuery, setNavQuery] = useState('');
+  const navSearchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const active = attendance.data?.data && !attendance.data.data.clockOutAt;
     if (!active) return;
@@ -99,15 +101,56 @@ export function AppShell() {
     return best;
   })();
 
+  // Side-panel menu search: filters items (and whole sections by name) as you type.
+  const term = navQuery.trim().toLowerCase();
+  const navGroups = groups.map((g) => {
+    const items = g.items.filter((i) => allowed(i, can));
+    return { ...g, items: !term || g.label.toLowerCase().includes(term) ? items : items.filter((i) => i.label.toLowerCase().includes(term)) };
+  }).filter((g) => g.items.length);
+  const highlight = (label: string) => {
+    const at = term ? label.toLowerCase().indexOf(term) : -1;
+    if (at < 0) return label;
+    return <>{label.slice(0, at)}<mark className="rounded-sm bg-primary/40 px-0.5 text-white">{label.slice(at, at + term.length)}</mark>{label.slice(at + term.length)}</>;
+  };
+  const openFirstMatch = () => {
+    const first = navGroups[0]?.items[0];
+    if (!first) return;
+    if (first.to === '/chat' && chatAllowed && !onChatPage) setChatOpen(true); else nav(first.to);
+    setNavQuery(''); setMobileOpen(false);
+  };
+
   const sidebar = (
     <nav aria-label="Main" className="flex h-full flex-col">
       <Link to={me?.kind === 'CLIENT' ? '/portal' : '/'} className="flex h-14 items-center gap-2 border-b border-white/10 px-4">
         <img src={`${import.meta.env.BASE_URL}logo-mark.png`} alt="" className="h-7 w-7 rounded" />
         {!collapsed && <span className="font-semibold tracking-tight text-white">Dulan One</span>}
       </Link>
+      <div className="px-2 pt-3">
+        {collapsed ? (
+          <button type="button" title="Search menu" aria-label="Search menu" onClick={() => { toggleSidebar(); window.setTimeout(() => navSearchRef.current?.focus(), 320); }} className="flex w-full justify-center rounded-md py-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white">
+            <Search className="h-4 w-4" aria-hidden />
+          </button>
+        ) : (
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/45" aria-hidden />
+            <input
+              ref={navSearchRef}
+              type="search"
+              value={navQuery}
+              onChange={(e) => setNavQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); openFirstMatch(); } else if (e.key === 'Escape') { setNavQuery(''); e.currentTarget.blur(); } }}
+              placeholder="Search menu…"
+              aria-label="Search menu"
+              className="h-8 w-full rounded-md border border-white/10 bg-white/[0.07] pl-8 pr-7 text-sm text-white placeholder:text-white/40 transition-colors focus:border-primary/60 focus:bg-white/[0.12] focus:outline-none focus:ring-2 focus:ring-primary/30 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {navQuery && <button type="button" aria-label="Clear menu search" onClick={() => { setNavQuery(''); navSearchRef.current?.focus(); }} className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-white/50 hover:bg-white/10 hover:text-white"><X className="h-3.5 w-3.5" /></button>}
+          </div>
+        )}
+      </div>
       <div className="scrollbar-none flex-1 overflow-y-auto px-2 py-3">
-        {groups.map((g) => {
-          const items = g.items.filter((i) => allowed(i, can));
+        {term && !navGroups.length && <p className="px-2 py-6 text-center text-xs text-white/50">No menu items match “{navQuery.trim()}”.</p>}
+        {navGroups.map((g) => {
+          const items = g.items;
           if (!items.length) return null;
           return (
             <div key={g.label} className="mb-4">
@@ -119,16 +162,16 @@ export function AppShell() {
                     <button key={i.to} type="button" title={collapsed ? i.label : undefined} aria-pressed={panelVisible} onClick={() => { setChatOpen(!chatOpen); setMobileOpen(false); }} className={cn('group relative flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
                       {active && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
                       <i.icon className="h-4 w-4 shrink-0" aria-hidden />
-                      {!collapsed && <span className="truncate">{i.label}</span>}
+                      {!collapsed && <span className="truncate">{highlight(i.label)}</span>}
                       {chatUnread > 0 && <span className={cn('rounded-full bg-primary px-1.5 text-[10px] leading-4 text-white', collapsed ? 'absolute right-1 top-0.5' : 'ml-auto')}>{chatUnread > 99 ? '99+' : chatUnread}</span>}
                     </button>
                   );
                 }
                 return (
-                  <NavLink key={i.to} to={i.to} title={collapsed ? i.label : undefined} aria-current={active ? 'page' : undefined} className={cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
+                  <NavLink key={i.to} to={i.to} onClick={() => setNavQuery('')} title={collapsed ? i.label : undefined} aria-current={active ? 'page' : undefined} className={cn('group relative flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-white/70 transition-all duration-150 hover:bg-white/10 hover:text-white', active && 'bg-white/15 font-medium text-white shadow-sm', collapsed && 'justify-center')}>
                     {active && !collapsed && <span aria-hidden className="absolute left-0 top-1.5 bottom-1.5 w-0.5 rounded-full bg-primary" />}
                     <i.icon className="h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-105" aria-hidden />
-                    {!collapsed && <span className="truncate">{i.label}</span>}
+                    {!collapsed && <span className="truncate">{highlight(i.label)}</span>}
                   </NavLink>
                 );
               })}
