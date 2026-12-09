@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth';
 import { get, post, put, getToken, onTokenChange, API_ORIGIN } from '@/lib/api';
 import { cn, fmtDateTime, duration } from '@/lib/utils';
 import { Button, DropdownMenu, Input, Skeleton } from '@/components/ui';
+import { ClockInPrompt } from '@/components/ClockInPrompt';
 
 type Theme = 'light' | 'dark' | 'system';
 // Chat code loads only when the panel is first opened.
@@ -55,7 +56,7 @@ export function AppShell() {
 
   const notifications = useQuery({ queryKey: ['notifications', 'bell'], queryFn: () => get<{ data: { id: number; title: string; body: string; link: string | null; readAt: string | null; createdAt: string }[]; unread: number }>('/notifications', { limit: 15 }), refetchInterval: 60_000 });
   const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<{ data: { elapsedSeconds: number; status: string; serverTime: string } | null }>('/time/timer'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
-  const attendance = useQuery({ queryKey: ['attendance-today'], queryFn: () => get<{ data: { id: number; clockOutAt: string | null } | null }>('/time/attendance/today'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
+  const attendance = useQuery({ queryKey: ['attendance-today'], queryFn: () => get<{ data: { id: number; workDate: string; clockOutAt: string | null } | null }>('/time/attendance/today'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
   const lastInteraction = useRef(Date.now());
   useEffect(() => {
     const active = attendance.data?.data && !attendance.data.data.clockOutAt;
@@ -206,6 +207,7 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
+      {me && me.kind !== 'CLIENT' && can('time.track') && <ClockInPrompt userId={me.id} name={me.name} attendance={attendance.data?.data ?? null} loaded={attendance.isSuccess} />}
       {panelVisible && (
         <div className="fixed inset-0 z-40 flex justify-end lg:static lg:inset-auto lg:z-auto lg:flex-none">
           <div className="animate-fade-in absolute inset-0 bg-navy/40 lg:hidden" onClick={() => setChatOpen(false)} aria-hidden />
