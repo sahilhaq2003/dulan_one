@@ -19,6 +19,7 @@ import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Kpi, Modal, 
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
 import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { cn, money, fmtDate, fmtDateTime, toLocalInput, fromLocalInput, today, addDays } from '@/lib/utils';
+import { campaignColor, tint } from '@/lib/campaignColor';
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -80,12 +81,17 @@ export function CampaignsPage() {
         <EmptyState icon={<Rocket className="h-8 w-8" />} title="No campaigns yet" body="Create a campaign to start taking leads." />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
-          {q.data.data.map((c) => (
-            <button key={c.id} type="button" onClick={() => nav(`/campaigns/${c.id}`)} className="group rounded-xl border border-border bg-surface p-4 text-left transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
+          {q.data.data.map((c) => {
+            const color = campaignColor(c);
+            return (
+            <button key={c.id} type="button" onClick={() => nav(`/campaigns/${c.id}`)}
+              className="group relative overflow-hidden rounded-xl border bg-surface p-4 pt-5 text-left transition-all hover:-translate-y-0.5 hover:shadow-md"
+              style={{ borderColor: tint(color, 0.35), backgroundImage: `linear-gradient(135deg, ${tint(color, 0.1)} 0%, ${tint(color, 0.02)} 55%, transparent 100%)` }}>
+              <span className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundColor: color }} aria-hidden />
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-xs font-medium uppercase tracking-wide text-subtle">{c.code} · {kindLabel(c.kind)}</p>
-                  <h2 className="mt-0.5 truncate text-base font-semibold group-hover:text-primary">{c.name}</h2>
+                  <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-subtle"><span className="h-2.5 w-2.5 shrink-0 rounded-full ring-2 ring-surface" style={{ backgroundColor: color }} aria-hidden />{c.code} · {kindLabel(c.kind)}</p>
+                  <h2 className="mt-0.5 truncate text-base font-semibold transition-colors" style={{ ['--campaign' as string]: color }}><span className="group-hover:text-[color:var(--campaign)]">{c.name}</span></h2>
                   <p className="mt-0.5 text-xs text-subtle">{c.startDate ? fmtDate(c.startDate) : 'No start date'} → {c.endDate ? fmtDate(c.endDate) : 'open-ended'}{c.ownerName ? ` · Owner ${c.ownerName}` : ''}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5"><Badge tone={statusTone(c.status)}>{c.status}</Badge>{c.status === 'Active' && !c.acceptsIntake && <Badge tone="warning">Intake closed</Badge>}</div>
@@ -98,7 +104,8 @@ export function CampaignsPage() {
                 <Stat label="Revenue" value={Number(c.kpis.revenue) ? `${Math.round(Number(c.kpis.revenue) / 1000)}k` : '—'} />
               </div>
             </button>
-          ))}
+            );
+          })}
         </div>
       )}
       <Modal open={creating} onOpenChange={setCreating} title="New campaign" wide>
@@ -135,7 +142,7 @@ export function CampaignWorkspace() {
     <div>
       <PageHeader
         breadcrumbs={<Link to="/campaigns" className="text-xs text-subtle hover:text-primary">Campaigns</Link>}
-        title={<span className="flex flex-wrap items-center gap-2">{c.name}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{!c.acceptsIntake && c.status === 'Active' && <Badge tone="warning">Intake closed</Badge>}</span>}
+        title={<span className="flex flex-wrap items-center gap-2"><span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c), boxShadow: `0 0 0 4px ${tint(campaignColor(c), 0.18)}` }} aria-hidden />{c.name}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{!c.acceptsIntake && c.status === 'Active' && <Badge tone="warning">Intake closed</Badge>}</span>}
         description={`${c.code} · ${kindLabel(c.kind)} · ${c.startDate ? fmtDate(c.startDate) : '—'} → ${c.endDate ? fmtDate(c.endDate) : 'open-ended'}`}
         actions={<div className="flex flex-wrap gap-2">
           {can('campaigns.manage') && tab !== 'settings' && <Button size="sm" variant="outline" onClick={() => setTab('settings')}><Pencil className="h-4 w-4" />Edit campaign</Button>}
