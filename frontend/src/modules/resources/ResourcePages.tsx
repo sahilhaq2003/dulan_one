@@ -3,15 +3,16 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, Download, Archive, Paperclip, Trash2, RotateCcw } from 'lucide-react';
+import { Plus, Download, Archive, Paperclip, Trash2, RotateCcw, FileDown } from 'lucide-react';
 import { RESOURCE_MAP, ResourceDef, FieldDef } from '@dulan/domain';
-import { get, del, post, Paged } from '@/lib/api';
+import { get, del, post, download, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Input, Modal, PageHeader, Pagination, Select, Sheet, Skeleton, statusTone, ColumnDef } from '@/components/ui';
 import { money, fmtDate, fmtDateTime, titleCase } from '@/lib/utils';
 import { ResourceForm } from './ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { PackageCampaigns } from './PackageCampaigns';
+import { campaignColor, tint } from '@/lib/campaignColor';
 import { CUSTOM_CREATE } from './customCreate';
 
 /** Custom detail routes for resources that have richer workspaces. */
@@ -76,11 +77,28 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
   const query = { page, pageSize: 25, q: q || undefined, sort: sort?.field, dir: sort?.dir, ...presetFilters, ...filters, archived: showArchived ? 'only' : undefined };
   const list = useQuery({ queryKey: ['r', key, query], queryFn: () => get<Paged<Record<string, unknown>>>(`/r/${key}`, query), enabled: !!def, placeholderData: keepPreviousData });
   const labels = useRefLabels(def, list.data?.data ?? []);
+  // Packages: tint each row with the colour of the campaign it is offered in.
+  const isPackages = key === 'packages';
+  const pkgLinks = useQuery({ queryKey: ['package-campaign-links'], queryFn: () => get<{ data: { packageId: number; id: number; code: string; name: string; color: string | null }[] }>('/packages/campaign-links'), enabled: isPackages && !!def && can(def.permissions.view), staleTime: 30_000 });
+  const campaignsByPackage = new Map<number, { id: number; name: string; color: string }[]>();
+  for (const l of pkgLinks.data?.data ?? []) campaignsByPackage.set(l.packageId, [...(campaignsByPackage.get(l.packageId) ?? []), { id: l.id, name: l.name, color: campaignColor(l) }]);
   if (!def) return <EmptyState title="Unknown section" />;
   if (!can(def.permissions.view)) return <EmptyState title="No access" body="You do not have permission to view this section." />;
 
   const listFields = def.fields.filter((f) => f.list && (!f.sensitive || can(f.sensitive)));
   const columns: ColumnDef<Record<string, unknown>>[] = listFields.map((f) => ({ key: f.name, header: f.label, sortable: f.type !== 'ref' && f.type !== 'tags', align: f.type === 'money' ? 'right' : undefined, cell: (r) => renderValue(f, r[f.name], labels.data?.[f.name]) }));
+  if (isPackages) columns.splice(2, 0, {
+    key: '_campaigns', header: 'Campaigns',
+    cell: (r) => {
+      const cs = campaignsByPackage.get(r.id as number);
+      if (!cs?.length) return <span className="text-subtle">—</span>;
+      return <span className="flex flex-wrap gap-1">{cs.map((c) => <span key={c.id} className="inline-flex max-w-[14rem] items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium" style={{ borderColor: tint(c.color, 0.35), backgroundColor: tint(c.color, 0.12), color: c.color }}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} /><span className="truncate">{c.name}</span></span>)}</span>;
+    },
+  });
+  const rowStyle = isPackages ? (r: Record<string, unknown>) => {
+    const c = campaignsByPackage.get(r.id as number)?.[0];
+    return c ? { backgroundColor: tint(c.color, 0.07), boxShadow: `inset 3px 0 0 ${c.color}` } : undefined;
+  } : undefined;
   const Custom = CUSTOM_CREATE[key];
   const canCreate = !!def.permissions.create && can(def.permissions.create) && (!def.readOnly || !!Custom) && (def.key !== 'quotations' || !!Custom);
   const filterFields = def.fields.filter((f) => f.filter && f.type === 'select');
@@ -105,7 +123,7 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
         {embedded && canCreate && <Button size="sm" className="ml-auto" onClick={() => setCreating(true)}><Plus className="h-4 w-4" />Add</Button>}
       </div>
       {list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : (
-        <DataTable columns={columns} rows={list.data?.data ?? []} loading={list.isLoading} onRowClick={open} sort={sort} onSort={(field) => setSort((s) => ({ field, dir: s?.field === field && s.dir === 'asc' ? 'desc' : 'asc' }))}
+        <DataTable columns={columns} rows={list.data?.data ?? []} loading={list.isLoading} onRowClick={open} rowStyle={rowStyle} sort={sort} onSort={(field) => setSort((s) => ({ field, dir: s?.field === field && s.dir === 'asc' ? 'desc' : 'asc' }))}
           empty={showArchived ? <EmptyState title="The recycle bin is empty" /> : <EmptyState title={`No ${def.plural.toLowerCase()} yet`} action={canCreate ? <Button size="sm" onClick={() => setCreating(true)}>Create the first one</Button> : undefined} />} />
       )}
       <div className="mt-3 flex justify-end"><Pagination page={page} pages={list.data?.pages ?? 1} onPage={setPage} /></div>
@@ -113,7 +131,7 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
         {Custom ? <Custom onDone={() => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); }} /> : <ResourceForm def={def} presets={presetFilters} onCancel={() => setCreating(false)} onSaved={(r) => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); if (DETAIL_ROUTES[key] && r.id) nav(DETAIL_ROUTES[key](r.id as number)); else if (key === 'packages' && r.id) { toast.success(`Package ${r.code ?? ''} created. Add documents or connect it to a campaign.`); setEditing(r); } }} />}
       </Modal>
       <Sheet open={!!editing} onOpenChange={(o) => !o && setEditing(null)} title={editing ? `${def.label} ${editing.referenceNo ?? editing.number ?? editing.code ?? `#${editing.id ?? ''}`}` : ''} width="max-w-2xl">
-        {editing && <RecordPanel def={def} record={editing} onChanged={() => { qc.invalidateQueries({ queryKey: ['r', key] }); setEditing(null); }} />}
+        {editing && <RecordPanel def={def} record={editing} onChanged={() => { qc.invalidateQueries({ queryKey: ['r', key] }); qc.invalidateQueries({ queryKey: ['package-campaign-links'] }); setEditing(null); }} />}
       </Sheet>
     </div>
   );
@@ -129,15 +147,26 @@ function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Rec
       {editable ? <ResourceForm def={def} record={record} onSaved={onChanged} /> : (
         <dl className="grid gap-3 sm:grid-cols-2">{def.fields.filter((f) => !f.sensitive || can(f.sensitive)).map((f) => <div key={f.name}><dt className="text-xs text-subtle">{f.label}</dt><dd className="text-sm">{renderValue(f, record[f.name])}</dd></div>)}</dl>
       )}
-      {entityType && <Card title={<span className="flex items-center gap-1.5"><Paperclip className="h-4 w-4" />{isPackage ? 'Package documents' : 'Files'}</span>} description={isPackage ? (editable ? 'Upload brochures, price sheets or terms. Anyone with catalogue access can download them.' : 'Download brochures, price sheets and terms for this package.') : undefined}><FilesPanel entityType={entityType} entityId={record.id as number} readOnly={!editable} /></Card>}
+      {entityType && <Card title={<span className="flex items-center gap-1.5"><Paperclip className="h-4 w-4" />{isPackage ? 'Package documents' : 'Files'}</span>} actions={isPackage ? <PackagePdfButton id={record.id as number} /> : undefined} description={isPackage ? (editable ? 'Download a formatted package PDF, or upload brochures, price sheets and terms for everyone with catalogue access.' : 'Download the formatted package PDF and any uploaded brochures, price sheets or terms.') : undefined}><FilesPanel entityType={entityType} entityId={record.id as number} readOnly={!editable} /></Card>}
       {isPackage && <PackageCampaigns packageId={record.id as number} />}
       <DeleteActions def={def} record={record} onChanged={onChanged} />
     </div>
   );
 }
 
+/** Generates the client-ready package brochure PDF from the package's saved details. */
+function PackagePdfButton({ id }: { id: number }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button size="sm" loading={busy} onClick={async () => { setBusy(true); try { await download(`/packages/${id}/pdf`); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}>
+      {!busy && <FileDown className="h-4 w-4" aria-hidden />}Download package PDF
+    </Button>
+  );
+}
+
 /** What else a permanent delete takes care of, shown in the confirmation (mirrors the server). */
 const CONNECTED_NOTE: Record<string, string> = {
+  packages: 'It is removed from every campaign that offers it, and its documents go with it. A package used by a client subscription cannot be deleted — set it to Inactive instead.',
   leads: 'Its calls, emails, trial records and lead-only meetings are removed too; a client created from it, and its proposals and deals, are kept.',
   clients: 'Its contacts, subscriptions, content, campaigns, social accounts and draft invoices are removed and its portal logins are disabled. A client with issued, paid or voided invoices or ledger entries is kept (accounting records) — use the recycle bin for those.',
   users: 'If this person has work history (time, timesheets, payroll, invoices), their login and personal details are removed and the history stays under “Deleted user”.',

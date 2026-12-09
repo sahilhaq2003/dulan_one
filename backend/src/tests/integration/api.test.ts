@@ -140,6 +140,11 @@ run('Dulan One API (integration)', () => {
     expect(list.status).toBe(200);
     expect(list.body.data.map((f: { filename: string }) => f.filename)).toContain('brochure.pdf');
     expect((await request(app).get(`/api/files/${up.body.data[0].id}/download`).set(as('designer'))).status).toBe(200);
+    // Formatted package brochure PDF.
+    const pdfRes = await request(app).get(`/api/packages/${pkgId}/pdf`).set(as('designer')).buffer(true);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    expect(pdfRes.headers['content-disposition']).toContain(`${a.body.data.code}.pdf`);
 
     // Connect the package to campaigns from the package side.
     const camp = await prisma.salesCampaign.create({ data: { code: 'T-PKG-LINK', name: 'Package link campaign', status: 'Active' } });

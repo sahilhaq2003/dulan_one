@@ -6,8 +6,9 @@ import { Megaphone, Search } from 'lucide-react';
 import { get, put } from '@/lib/api';
 import { Badge, Button, Card, EmptyState, Input, Spinner, statusTone } from '@/components/ui';
 import { cn } from '@/lib/utils';
+import { campaignColor } from '@/lib/campaignColor';
 
-interface CampaignRow { id: number; code: string; name: string; status: string; kind: string; offerGroup?: string | null }
+interface CampaignRow { id: number; code: string; name: string; status: string; kind: string; color?: string | null; offerGroup?: string | null }
 
 /** Shows which sales campaigns offer this package, and lets managers connect or disconnect them. */
 export function PackageCampaigns({ packageId }: { packageId: number }) {
@@ -38,6 +39,7 @@ export function PackageCampaigns({ packageId }: { packageId: number }) {
       setEditing(false);
       await qc.invalidateQueries({ queryKey: key });
       qc.invalidateQueries({ queryKey: ['campaign'] });
+      qc.invalidateQueries({ queryKey: ['package-campaign-links'] });
     } catch (e) { toast.error((e as Error).message); } finally { setSaving(false); }
   };
 
@@ -52,6 +54,7 @@ export function PackageCampaigns({ packageId }: { packageId: number }) {
             <ul className="divide-y divide-border rounded-md border border-border">
               {d.linked.map((c) => (
                 <li key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} aria-hidden />
                   <Link to={`/campaigns/${c.id}`} className="min-w-0 flex-1 truncate font-medium hover:underline">{c.name}</Link>
                   <span className="hidden text-xs text-subtle sm:inline">{c.code}</span>
                   {c.offerGroup && <Badge>Offer {c.offerGroup}</Badge>}
@@ -69,6 +72,7 @@ export function PackageCampaigns({ packageId }: { packageId: number }) {
                   <li key={c.id}>
                     <label className={cn('flex cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-muted', selected.has(c.id) && 'bg-primary/5')}>
                       <input type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" checked={selected.has(c.id)} onChange={() => toggle(c.id)} />
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c) }} aria-hidden />
                       <span className="min-w-0 flex-1 truncate">{c.name} <span className="text-xs text-subtle">{c.code}</span></span>
                       <Badge tone={statusTone(c.status)}>{c.status}</Badge>
                     </label>

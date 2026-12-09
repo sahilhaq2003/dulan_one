@@ -15,6 +15,7 @@ import { currentUser, can, assertCan, staffOnly } from '../../middleware/auth.js
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { createProject } from '../projects/service.js';
 import { notifyConverted } from '../pipeline/router.js';
+import { renderPackagePdf } from './packagePdf.js';
 
 export const crmRouter = Router();
 crmRouter.use(['/sales', '/subscriptions', '/packages', '/clients'], staffOnly);
@@ -207,6 +208,26 @@ crmRouter.get('/packages/:id/full', route(async (req, res) => {
   res.json({ data: { ...p, itemsTotal: toDec(computed), netPrice: toDec(dec(p.price) - dec(p.discount)) } });
 }));
 
+/** Client-ready package brochure PDF built from the package's details. */
+crmRouter.get('/packages/:id/pdf', route(async (req, res) => {
+  assertCan(currentUser(req), 'services.view');
+  const { pdf, filename } = await renderPackagePdf(intParam(req.params.id));
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.end(pdf);
+}));
+
+/** Every package's campaigns (name and colour) so the package list can tint rows by campaign. */
+crmRouter.get('/packages/campaign-links', route(async (req, res) => {
+  assertCan(currentUser(req), 'services.view');
+  const links = await prisma.campaignPackage.findMany({
+    where: { campaign: { status: { not: 'Archived' } } },
+    include: { campaign: { select: { id: true, code: true, name: true, color: true } } },
+    orderBy: [{ campaignId: 'asc' }, { position: 'asc' }],
+  });
+  res.json({ data: links.map((l) => ({ packageId: l.packageId, ...l.campaign })) });
+}));
+
 /** Who may link packages to campaigns: campaign managers or package managers. */
 const canLinkCampaigns = (u: ReturnType<typeof currentUser>) => can(u, 'campaigns.manage') || can(u, 'packages.manage');
 
@@ -216,10 +237,10 @@ crmRouter.get('/packages/:id/campaigns', route(async (req, res) => {
   assertCan(u, 'services.view');
   const id = intParam(req.params.id);
   if (!(await prisma.servicePackage.findUnique({ where: { id }, select: { id: true } }))) throw notFound();
-  const links = await prisma.campaignPackage.findMany({ where: { packageId: id }, include: { campaign: { select: { id: true, code: true, name: true, status: true, kind: true } } } });
+  const links = await prisma.campaignPackage.findMany({ where: { packageId: id }, include: { campaign: { select: { id: true, code: true, name: true, status: true, kind: true, color: true } } } });
   const canEdit = canLinkCampaigns(u);
   const available = canEdit
-    ? await prisma.salesCampaign.findMany({ where: { status: { notIn: ['Archived', 'Deleted'] } }, select: { id: true, code: true, name: true, status: true, kind: true }, orderBy: { createdAt: 'desc' }, take: 300 })
+    ? await prisma.salesCampaign.findMany({ where: { status: { notIn: ['Archived', 'Deleted'] } }, select: { id: true, code: true, name: true, status: true, kind: true, color: true }, orderBy: { createdAt: 'desc' }, take: 300 })
     : [];
   res.json({ data: { linked: links.map((l) => ({ ...l.campaign, offerGroup: l.offerGroup })), available, canEdit } });
 }));
