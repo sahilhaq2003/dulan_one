@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCopy, Clock, ExternalLink, GraduationCap, MessageCircle, Phone, PhoneCall, Plus, Rocket, Search, Send, Settings2, Target, Trophy, UserCog, Users2, XCircle,
-  Pencil, Eye, Download, Paperclip,
+  Pencil,
 } from 'lucide-react';
 import { RESOURCE_MAP, LEAD_CAMPAIGN_STATUSES, CLOSED_LEAD_STATUSES } from '@dulan/domain';
 import { get, post, put, download, ApiError } from '@/lib/api';
@@ -21,6 +21,7 @@ import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { cn, money, fmtDate, fmtDateTime, toLocalInput, fromLocalInput, today, addDays } from '@/lib/utils';
 import { campaignColor, tint } from '@/lib/campaignColor';
 import { FilePreview, PreviewTarget } from '@/modules/shared/FilePreview';
+import { DocumentTile, fileSize } from '@/modules/shared/DocumentTile';
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -579,29 +580,21 @@ function ResourcesTab({ campaign }: { campaign: any }) {
 }
 const CYCLE_LABEL: Record<string, string> = { 'one-time': 'one-time', weekly: 'per week', monthly: 'per four-week cycle', quarterly: 'per quarter', yearly: 'per year' };
 
-/** Package PDF and uploaded documents, each with an in-app preview and a download. */
+/** Package brochure PDF and uploaded documents, each with an in-app preview and a download. */
 function PackageFiles({ p, onPreview }: { p: any; onPreview: (t: PreviewTarget) => void }) {
   const docs = useQuery({ queryKey: ['files', 'package', p.id], queryFn: () => get<{ data: { id: number; filename: string; mime: string; sizeBytes: number }[] }>('/files', { entityType: 'package', entityId: p.id }), staleTime: 60_000 });
-  const pdfTitle = `${p.name}${p.code ? ` (${p.code})` : ''} — package PDF`;
+  const fail = (e: unknown) => toast.error((e as Error).message);
   return (
-    <div className="mt-3 space-y-2 border-t border-border pt-3">
-      <div className="flex gap-1.5">
-        <Button size="sm" variant="outline" className="flex-1" onClick={() => onPreview({ title: pdfTitle, path: `/packages/${p.id}/pdf`, mime: 'application/pdf' })}><Eye className="h-4 w-4" />Preview PDF</Button>
-        <Button size="sm" className="flex-1" onClick={() => download(`/packages/${p.id}/pdf`).catch((e) => toast.error((e as Error).message))}><Download className="h-4 w-4" />Download PDF</Button>
-      </div>
-      {docs.data && docs.data.data.length > 0 && (
-        <div>
-          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-subtle">Documents</p>
-          <ul className="space-y-1">{docs.data.data.map((f) => (
-            <li key={f.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
-              <Paperclip className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden />
-              <button type="button" className="min-w-0 flex-1 truncate text-left hover:text-primary hover:underline" title={`Preview ${f.filename}`} onClick={() => onPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}>{f.filename}</button>
-              <button type="button" className="rounded p-1 text-subtle hover:bg-muted hover:text-fg" aria-label={`Preview ${f.filename}`} onClick={() => onPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}><Eye className="h-3.5 w-3.5" /></button>
-              <button type="button" className="rounded p-1 text-subtle hover:bg-muted hover:text-fg" aria-label={`Download ${f.filename}`} onClick={() => download(`/files/${f.id}/download`).catch((e) => toast.error((e as Error).message))}><Download className="h-3.5 w-3.5" /></button>
-            </li>
-          ))}</ul>
-        </div>
-      )}
+    <div className="mt-3 space-y-1.5 border-t border-border pt-3">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-subtle">Documents</p>
+      <DocumentTile compact featured name="Package brochure" filename="brochure.pdf" mime="application/pdf" meta={`PDF · ${p.code ?? 'formatted for clients'}`}
+        onPreview={() => onPreview({ title: `${p.name}${p.code ? ` (${p.code})` : ''} — package brochure`, path: `/packages/${p.id}/pdf`, mime: 'application/pdf' })}
+        onDownload={() => download(`/packages/${p.id}/pdf`).catch(fail)} />
+      {docs.data?.data.map((f) => (
+        <DocumentTile key={f.id} compact name={f.filename} filename={f.filename} mime={f.mime} meta={fileSize(f.sizeBytes)}
+          onPreview={() => onPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}
+          onDownload={() => download(`/files/${f.id}/download`).catch(fail)} />
+      ))}
     </div>
   );
 }

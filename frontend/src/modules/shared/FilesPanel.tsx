@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react';
+import { ReactNode, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Upload, Download, Trash2, FileText, Eye } from 'lucide-react';
+import { Upload, Trash2, FileText } from 'lucide-react';
+import { DocumentTile, fileSize } from './DocumentTile';
 import { FilePreview, PreviewTarget } from './FilePreview';
 import { api, get, del, download } from '@/lib/api';
 import { Button, EmptyState, Spinner } from '@/components/ui';
@@ -9,7 +10,7 @@ import { fmtDate } from '@/lib/utils';
 
 interface FileRow { id: number; filename: string; mime: string; sizeBytes: number; createdAt: string; uploadedBy?: { name: string } | null }
 
-export function FilesPanel({ entityType, entityId, readOnly }: { entityType: string; entityId: number; readOnly?: boolean }) {
+export function FilesPanel({ entityType, entityId, readOnly, leading }: { entityType: string; entityId: number; readOnly?: boolean; leading?: (preview: (t: PreviewTarget) => void) => ReactNode }) {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -31,20 +32,18 @@ export function FilesPanel({ entityType, entityId, readOnly }: { entityType: str
     <div>
       <FilePreview target={preview} onClose={() => setPreview(null)} />
       {!readOnly && <div className="mb-3"><input ref={input} type="file" multiple className="sr-only" id={`up-${entityType}-${entityId}`} onChange={(e) => upload(e.target.files)} /><Button variant="outline" size="sm" loading={busy} onClick={() => input.current?.click()}><Upload className="h-4 w-4" />Upload files</Button></div>}
-      {files.isLoading ? <Spinner /> : !files.data?.data.length ? <EmptyState title="No files" icon={<FileText className="h-6 w-6" />} /> : (
-        <ul className="divide-y divide-border rounded-md border border-border">
-          {files.data.data.map((f) => (
-            <li key={f.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-              <FileText className="h-4 w-4 shrink-0 text-subtle" aria-hidden />
-              <button type="button" className="min-w-0 flex-1 truncate text-left hover:text-primary hover:underline" title={`Preview ${f.filename}`} onClick={() => setPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}>{f.filename}</button>
-              <span className="hidden text-xs text-subtle sm:inline">{(f.sizeBytes / 1024).toFixed(0)} KB · {fmtDate(f.createdAt)}</span>
-              <Button variant="ghost" size="icon" aria-label={`Preview ${f.filename}`} onClick={() => setPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}><Eye className="h-4 w-4" /></Button>
-              <Button variant="ghost" size="icon" aria-label={`Download ${f.filename}`} onClick={() => download(`/files/${f.id}/download`)}><Download className="h-4 w-4" /></Button>
-              {!readOnly && <Button variant="ghost" size="icon" aria-label={`Delete ${f.filename}`} onClick={async () => { await del(`/files/${f.id}`); qc.invalidateQueries({ queryKey: key }); }}><Trash2 className="h-4 w-4" /></Button>}
-            </li>
+      {(leading || files.isLoading || files.data?.data.length) ? (
+        <div className="space-y-2">
+          {leading?.(setPreview)}
+          {files.isLoading ? <Spinner /> : files.data?.data.map((f) => (
+            <DocumentTile key={f.id} name={f.filename} filename={f.filename} mime={f.mime}
+              meta={[fileSize(f.sizeBytes), fmtDate(f.createdAt), f.uploadedBy?.name].filter(Boolean).join(' · ')}
+              onPreview={() => setPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}
+              onDownload={() => download(`/files/${f.id}/download`).catch((e) => toast.error((e as Error).message))}
+              extra={!readOnly ? <button type="button" aria-label={`Delete ${f.filename}`} title="Delete" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-subtle transition-colors hover:bg-danger/10 hover:text-danger" onClick={async () => { await del(`/files/${f.id}`); qc.invalidateQueries({ queryKey: key }); }}><Trash2 className="h-4 w-4" /></button> : undefined} />
           ))}
-        </ul>
-      )}
+        </div>
+      ) : <EmptyState title="No files" icon={<FileText className="h-6 w-6" />} />}
     </div>
   );
 }
