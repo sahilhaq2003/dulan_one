@@ -118,6 +118,40 @@ run('Dulan One API (integration)', () => {
         { contentTypeKey: 'reel', quantity: 4 },
       ],
     });
+    expect(r.body.data.code).toMatch(/^PKG-\d{4}-\d{4}$/);
+  });
+
+  it('packages get an automatic code, shared documents and campaign links', async () => {
+    const a = await request(app).post('/api/r/packages').set(as('admin')).send({ name: 'Code A' });
+    const b = await request(app).post('/api/r/packages').set(as('admin')).send({ name: 'Code B' });
+    expect(a.status).toBe(201);
+    expect(a.body.data.code).toMatch(/^PKG-\d{4}-\d{4}$/);
+    expect(b.body.data.code).not.toBe(a.body.data.code);
+    // The code is system-assigned and cannot be typed in.
+    expect((await request(app).post('/api/r/packages').set(as('admin')).send({ name: 'Manual', code: 'X-1' })).status).toBe(400);
+    const pkgId = a.body.data.id as number;
+
+    // Package managers upload documents; anyone with catalogue access downloads them.
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF');
+    const up = await request(app).post('/api/files').set(as('admin')).field('entityType', 'package').field('entityId', String(pkgId)).attach('files', pdf, 'brochure.pdf');
+    expect(up.status).toBe(201);
+    expect((await request(app).post('/api/files').set(as('designer')).field('entityType', 'package').field('entityId', String(pkgId)).attach('files', pdf, 'x.pdf')).status).toBe(403);
+    const list = await request(app).get('/api/files').query({ entityType: 'package', entityId: pkgId }).set(as('designer'));
+    expect(list.status).toBe(200);
+    expect(list.body.data.map((f: { filename: string }) => f.filename)).toContain('brochure.pdf');
+    expect((await request(app).get(`/api/files/${up.body.data[0].id}/download`).set(as('designer'))).status).toBe(200);
+
+    // Connect the package to campaigns from the package side.
+    const camp = await prisma.salesCampaign.create({ data: { code: 'T-PKG-LINK', name: 'Package link campaign', status: 'Active' } });
+    expect((await request(app).put(`/api/packages/${pkgId}/campaigns`).set(as('designer')).send({ campaignIds: [camp.id] })).status).toBe(403);
+    expect((await request(app).put(`/api/packages/${pkgId}/campaigns`).set(as('admin')).send({ campaignIds: [camp.id] })).status).toBe(200);
+    const linked = await request(app).get(`/api/packages/${pkgId}/campaigns`).set(as('designer'));
+    expect(linked.body.data.linked.map((c: { id: number }) => c.id)).toEqual([camp.id]);
+    expect(linked.body.data.canEdit).toBe(false);
+    const res = await request(app).get(`/api/campaigns/${camp.id}/resources`).set(as('admin'));
+    expect(res.body.data.packages.map((p: { id: number }) => p.id)).toContain(pkgId);
+    expect((await request(app).put(`/api/packages/${pkgId}/campaigns`).set(as('admin')).send({ campaignIds: [] })).status).toBe(200);
+    expect(await prisma.campaignPackage.count({ where: { packageId: pkgId } })).toBe(0);
   });
 
   it('submits lead research without an email address or email activity', async () => {

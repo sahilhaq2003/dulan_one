@@ -8,7 +8,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
 import { REFERENCE_PREFIXES, contactKeys, calculateInvoice, toMinor, allocate, weightedPipeline, conversionRate, stageId } from '@dulan/domain';
-import { prisma, route, intParam, notFound, badRequest, conflict, dec, toDec, dateOnly } from '../../lib/core.js';
+import { prisma, route, intParam, notFound, badRequest, conflict, forbidden, dec, toDec, dateOnly } from '../../lib/core.js';
 import { audit, activity, nextNumber, notify } from '../../lib/services.js';
 import { sha256, randomToken } from '../../lib/security.js';
 import { currentUser, can, assertCan, staffOnly } from '../../middleware/auth.js';
@@ -205,6 +205,47 @@ crmRouter.get('/packages/:id/full', route(async (req, res) => {
   if (!p) throw notFound();
   const computed = p.items.reduce((a, i) => a + Math.round(dec(i.unitPrice ?? i.service.standardPrice) * Number(i.quantity)), 0);
   res.json({ data: { ...p, itemsTotal: toDec(computed), netPrice: toDec(dec(p.price) - dec(p.discount)) } });
+}));
+
+/** Who may link packages to campaigns: campaign managers or package managers. */
+const canLinkCampaigns = (u: ReturnType<typeof currentUser>) => can(u, 'campaigns.manage') || can(u, 'packages.manage');
+
+/** Campaigns this package is offered in, plus the campaigns it could be added to. */
+crmRouter.get('/packages/:id/campaigns', route(async (req, res) => {
+  const u = currentUser(req);
+  assertCan(u, 'services.view');
+  const id = intParam(req.params.id);
+  if (!(await prisma.servicePackage.findUnique({ where: { id }, select: { id: true } }))) throw notFound();
+  const links = await prisma.campaignPackage.findMany({ where: { packageId: id }, include: { campaign: { select: { id: true, code: true, name: true, status: true, kind: true } } } });
+  const canEdit = canLinkCampaigns(u);
+  const available = canEdit
+    ? await prisma.salesCampaign.findMany({ where: { status: { notIn: ['Archived', 'Deleted'] } }, select: { id: true, code: true, name: true, status: true, kind: true }, orderBy: { createdAt: 'desc' }, take: 300 })
+    : [];
+  res.json({ data: { linked: links.map((l) => ({ ...l.campaign, offerGroup: l.offerGroup })), available, canEdit } });
+}));
+
+/** Replace the set of campaigns this package is offered in (other packages in those campaigns are untouched). */
+crmRouter.put('/packages/:id/campaigns', route(async (req, res) => {
+  const u = currentUser(req);
+  if (!canLinkCampaigns(u)) throw forbidden('You cannot change campaign packages.');
+  const id = intParam(req.params.id);
+  const campaignIds = [...new Set(z.array(z.number().int().positive()).max(100).parse(req.body.campaignIds))];
+  if (!(await prisma.servicePackage.findUnique({ where: { id }, select: { id: true } }))) throw notFound();
+  const found = await prisma.salesCampaign.count({ where: { id: { in: campaignIds } } });
+  if (found !== campaignIds.length) throw badRequest('One or more campaigns no longer exist.');
+  await prisma.$transaction(async (tx) => {
+    const current = await tx.campaignPackage.findMany({ where: { packageId: id }, select: { campaignId: true } });
+    const had = new Set(current.map((c) => c.campaignId));
+    const removed = [...had].filter((c) => !campaignIds.includes(c));
+    const added = campaignIds.filter((c) => !had.has(c));
+    if (removed.length) await tx.campaignPackage.deleteMany({ where: { packageId: id, campaignId: { in: removed } } });
+    for (const campaignId of added) {
+      const last = await tx.campaignPackage.aggregate({ where: { campaignId }, _max: { position: true } });
+      await tx.campaignPackage.create({ data: { campaignId, packageId: id, position: (last._max.position ?? -1) + 1 } });
+    }
+    await audit(tx, u.id, 'packages.campaigns_updated', 'packages', id, { added, removed }, req.ip);
+  });
+  res.json({ ok: true });
 }));
 
 // ------------------------------------------------------------------ lead import (CSV) with duplicate detection

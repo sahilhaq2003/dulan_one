@@ -11,6 +11,7 @@ import { Badge, Button, Card, Confirm, DataTable, EmptyState, ErrorState, Input,
 import { money, fmtDate, fmtDateTime, titleCase } from '@/lib/utils';
 import { ResourceForm } from './ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
+import { PackageCampaigns } from './PackageCampaigns';
 import { CUSTOM_CREATE } from './customCreate';
 
 /** Custom detail routes for resources that have richer workspaces. */
@@ -109,9 +110,9 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
       )}
       <div className="mt-3 flex justify-end"><Pagination page={page} pages={list.data?.pages ?? 1} onPage={setPage} /></div>
       <Modal open={creating} onOpenChange={(o) => { setCreating(o); if (!o && sp.get('new')) { sp.delete('new'); setSp(sp); } }} title={`New ${def.label.toLowerCase()}`} wide>
-        {Custom ? <Custom onDone={() => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); }} /> : <ResourceForm def={def} presets={presetFilters} onCancel={() => setCreating(false)} onSaved={(r) => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); if (DETAIL_ROUTES[key] && r.id) nav(DETAIL_ROUTES[key](r.id as number)); }} />}
+        {Custom ? <Custom onDone={() => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); }} /> : <ResourceForm def={def} presets={presetFilters} onCancel={() => setCreating(false)} onSaved={(r) => { setCreating(false); qc.invalidateQueries({ queryKey: ['r', key] }); if (DETAIL_ROUTES[key] && r.id) nav(DETAIL_ROUTES[key](r.id as number)); else if (key === 'packages' && r.id) { toast.success(`Package ${r.code ?? ''} created. Add documents or connect it to a campaign.`); setEditing(r); } }} />}
       </Modal>
-      <Sheet open={!!editing} onOpenChange={(o) => !o && setEditing(null)} title={editing ? `${def.label} ${editing.referenceNo ?? editing.number ?? `#${editing.id ?? ''}`}` : ''} width="max-w-2xl">
+      <Sheet open={!!editing} onOpenChange={(o) => !o && setEditing(null)} title={editing ? `${def.label} ${editing.referenceNo ?? editing.number ?? editing.code ?? `#${editing.id ?? ''}`}` : ''} width="max-w-2xl">
         {editing && <RecordPanel def={def} record={editing} onChanged={() => { qc.invalidateQueries({ queryKey: ['r', key] }); setEditing(null); }} />}
       </Sheet>
     </div>
@@ -121,13 +122,15 @@ export function ResourceListPage({ resourceKey, embedded, presetFilters, title }
 function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Record<string, unknown>; onChanged: () => void }) {
   const { can } = useAuth();
   const editable = !def.readOnly && def.permissions.edit && can(def.permissions.edit);
-  const entityType = { clients: 'client', leads: 'lead', employees: 'employee', research: 'research', suppliers: 'supplier', 'marketing-plans': 'marketing_plan', 'social-profiles': 'social_profile', proposals: 'proposal' }[def.key];
+  const entityType = { clients: 'client', leads: 'lead', employees: 'employee', research: 'research', suppliers: 'supplier', 'marketing-plans': 'marketing_plan', 'social-profiles': 'social_profile', proposals: 'proposal', packages: 'package' }[def.key];
+  const isPackage = def.key === 'packages';
   return (
     <div className="space-y-6">
       {editable ? <ResourceForm def={def} record={record} onSaved={onChanged} /> : (
         <dl className="grid gap-3 sm:grid-cols-2">{def.fields.filter((f) => !f.sensitive || can(f.sensitive)).map((f) => <div key={f.name}><dt className="text-xs text-subtle">{f.label}</dt><dd className="text-sm">{renderValue(f, record[f.name])}</dd></div>)}</dl>
       )}
-      {entityType && <Card title={<span className="flex items-center gap-1.5"><Paperclip className="h-4 w-4" />Files</span>}><FilesPanel entityType={entityType} entityId={record.id as number} /></Card>}
+      {entityType && <Card title={<span className="flex items-center gap-1.5"><Paperclip className="h-4 w-4" />{isPackage ? 'Package documents' : 'Files'}</span>} description={isPackage ? (editable ? 'Upload brochures, price sheets or terms. Anyone with catalogue access can download them.' : 'Download brochures, price sheets and terms for this package.') : undefined}><FilesPanel entityType={entityType} entityId={record.id as number} readOnly={!editable} /></Card>}
+      {isPackage && <PackageCampaigns packageId={record.id as number} />}
       <DeleteActions def={def} record={record} onChanged={onChanged} />
     </div>
   );

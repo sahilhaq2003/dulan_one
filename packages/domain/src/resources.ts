@@ -264,7 +264,7 @@ export const RESOURCES: ResourceDef[] = [
     key: 'packages', model: 'servicePackage', label: 'Service package', plural: 'Service packages', module: 'services',
     permissions: { view: 'services.view', create: 'packages.manage', edit: 'packages.manage', delete: 'packages.manage' }, search: ['name', 'code'], defaultSort: { field: 'name', dir: 'asc' },
     fields: [
-      f('code', 'Code', 'text', { list: true }), f('name', 'Package name', 'text', { required: true, list: true }), f('kind', 'Type', 'select', { options: ['standard', 'custom', 'promotional'], list: true, filter: true, default: 'standard' }),
+      f('code', 'Package code (automatic)', 'text', { list: true, readOnly: true }), f('name', 'Package name', 'text', { required: true, list: true }), f('kind', 'Type', 'select', { options: ['standard', 'custom', 'promotional'], list: true, filter: true, default: 'standard' }),
       ref('clientId', 'Client (custom packages)', 'clients'), ref('industryId', 'Industry', 'industries', { filter: true }), f('serviceCategory', 'Service category', 'text', { list: true }), f('tier', 'Tier', 'text', { list: true }),
       f('billingCycle', 'Billing', 'select', { options: ['one-time', 'weekly', 'monthly', 'quarterly', 'yearly'], list: true, filter: true, default: 'one-time' }), f('priceType', 'Price type', 'select', { options: ['Fixed', 'From', 'Custom quote'], default: 'Fixed' }),
       f('price', 'Price (LKR)', 'money', { list: true, default: '0' }), f('discount', 'Discount (LKR)', 'money', { default: '0' }), f('promoLabel', 'Promotion label', 'text'), f('validFrom', 'Valid from', 'date'), f('validUntil', 'Valid until', 'date'),

@@ -52,6 +52,8 @@ export const storage = async (driver = env.STORAGE_DRIVER): Promise<Storage> => 
 const ENTITY_RESOURCE: Record<string, string> = {
   client: 'clients', lead: 'leads', proposal: 'proposals', project: 'projects', task: 'tasks', content_item: 'content-items', employee: 'employees',
   journal: 'journals', invoice: 'invoices', expense: 'expenses', research: 'research', supplier: 'suppliers', marketing_plan: 'marketing-plans', social_profile: 'social-profiles',
+  // Package documents: anyone who can view the catalogue downloads; package managers upload.
+  package: 'packages',
 };
 
 export async function canAccessEntity(u: AuthUser, entityType: string, entityId: number | null, write = false): Promise<boolean> {

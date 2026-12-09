@@ -172,6 +172,7 @@ resourcesRouter.post('/r/:resource', route(async (req, res) => {
   if (u.kind === 'CLIENT') throw forbidden();
   const created = await prisma.$transaction(async (tx) => {
     if (def.key === 'employees') data.employeeNo = await nextEmployeeNo(tx);
+    if (def.key === 'packages') data.code = await nextNumber(tx, 'package', 'PKG');
     if (REF_PREFIX[def.key] && def.fields.some((f) => f.name === 'referenceNo')) {
       const [kind, prefix] = REF_PREFIX[def.key];
       data.referenceNo = await nextNumber(tx, kind, prefix);
@@ -207,6 +208,8 @@ resourcesRouter.patch('/r/:resource/:id', route(async (req, res) => {
     // Versioned records: a changed message body or package price is a new version (agreed terms keep the old snapshot).
     if (def.key === 'message-templates' && data.body !== undefined && data.body !== before.body) data.version = (before.version ?? 1) + 1;
     if (def.key === 'packages' && data.price !== undefined && String(data.price) !== String(before.price)) data.priceVersion = new Date().toISOString().slice(0, 10);
+    // Packages created before codes were automatic get one the next time they are saved.
+    if (def.key === 'packages' && !before.code) data.code = await nextNumber(tx, 'package', 'PKG');
     const row = await t.update({ where: { [idField]: id }, data });
     // Sensitive resources are audited without values.
     const details = def.model === 'employeePrivate' ? { fields: Object.keys(data) } : diff(before, data);
@@ -220,6 +223,7 @@ resourcesRouter.patch('/r/:resource/:id', route(async (req, res) => {
 const FILE_ENTITY: Record<string, string> = {
   clients: 'client', leads: 'lead', projects: 'project', tasks: 'task', 'content-items': 'content_item', employees: 'employee', invoices: 'invoice', expenses: 'expense',
   research: 'research', suppliers: 'supplier', 'marketing-plans': 'marketing_plan', 'social-profiles': 'social_profile', proposals: 'proposal', journals: 'journal', cheques: 'cheque',
+  packages: 'package',
 };
 
 /**
@@ -316,6 +320,13 @@ const CONNECTED: Record<string, {
       const meetings = await tx.meeting.deleteMany({ where: { leadId: row.id, clientId: null } });
       if (meetings.count) removed.push(`${meetings.count} meeting(s)`);
       return { removed };
+    },
+  },
+  packages: {
+    // Campaign links point at the package by id only (no FK), so remove them with it.
+    purge: async (tx, row) => {
+      const links = await tx.campaignPackage.deleteMany({ where: { packageId: row.id } });
+      return { removed: links.count ? [`unlinked from ${links.count} campaign(s)`] : [] };
     },
   },
   'sales-campaigns': {
