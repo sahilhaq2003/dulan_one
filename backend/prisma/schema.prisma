@@ -758,17 +758,19 @@ model CourseAssignment {
 // -----------------------------------------------------------------------------
 
 model AttendanceRecord {
-  id           Int               @id @default(autoincrement())
-  userId       Int
-  workDate     DateTime          @db.Date
-  clockInAt    DateTime
-  clockOutAt   DateTime?
-  breakMinutes Int               @default(0)
-  source       String            @default("web") @db.VarChar(20)
-  note         String?           @db.Text
-  createdAt    DateTime          @default(now())
-  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  breaks       AttendanceBreak[]
+  id             Int               @id @default(autoincrement())
+  userId         Int
+  workDate       DateTime          @db.Date
+  clockInAt      DateTime
+  clockOutAt     DateTime?
+  lastActivityAt DateTime?
+  autoClockedOut Boolean           @default(false)
+  breakMinutes   Int               @default(0)
+  source         String            @default("web") @db.VarChar(20)
+  note           String?           @db.Text
+  createdAt      DateTime          @default(now())
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  breaks         AttendanceBreak[]
 
   @@index([userId, workDate])
   @@map("attendance_records")

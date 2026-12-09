@@ -1,6 +1,7 @@
 import { ReactNode, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend, LineChart, Line } from 'recharts';
 import {
   Maximize2, Target, Building2, FolderPlus, ListPlus, Receipt, Banknote, CalendarPlus, Timer, Plane, CheckSquare, BarChart3, RefreshCw, SlidersHorizontal,
@@ -279,11 +280,23 @@ export function CompanyDashboard() {
 export function MyWorkspace() {
   const { me } = useAuth();
   const nav = useNavigate();
+  const qc = useQueryClient();
+  const [attendanceBusy, setAttendanceBusy] = useState(false);
   const q = useQuery({ queryKey: ['me-dashboard'], queryFn: () => get<{ data: any }>('/dashboard/me') });
   const d = q.data?.data;
   const TaskList = ({ items, empty }: { items: any[]; empty: string }) => !items.length ? <EmptyState icon={<CheckCircle2 className="h-8 w-8 text-success" />} title={empty} /> : <ul className="divide-y divide-border text-sm">{items.map((t) => <li key={t.id} className="flex items-center justify-between gap-2 py-2"><Link to={`/tasks/${t.id}`} className="min-w-0 truncate hover:underline">{t.title} <span className="text-xs text-subtle">{t.project?.name}</span></Link><span className="flex shrink-0 items-center gap-2"><Badge tone={statusTone(t.priority)}>{titleCase(t.priority)}</Badge><span className="text-xs text-subtle">{fmtDate(t.dueDate)}</span></span></li>)}</ul>;
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   if (!d) return <div className="space-y-3"><Skeleton className="h-16" /><Skeleton className="h-20" /><Skeleton className="h-96" /></div>;
+  const clockedIn = !!d.attendance && !d.attendance.clockOutAt;
+  const attendanceAction = async () => {
+    setAttendanceBusy(true);
+    try {
+      await post(`/time/attendance/${clockedIn ? 'clock-out' : 'clock-in'}`);
+      toast.success(clockedIn ? 'Clocked out' : 'Clocked in');
+      await q.refetch();
+      await Promise.all([qc.invalidateQueries({ queryKey: ['attendance-today'] }), qc.invalidateQueries({ queryKey: ['attendance'] })]);
+    } catch (e) { toast.error((e as Error).message); } finally { setAttendanceBusy(false); }
+  };
 
   const actions: QuickAction[] = [
     { label: d.timer ? 'Open timer' : 'Start timer', description: d.timer ? `Running: ${d.timer.task?.title ?? 'timer'}` : 'Track your time', to: '/time/timer', icon: Timer, permission: 'time.track' },
@@ -304,8 +317,19 @@ export function MyWorkspace() {
       <PageHeader
         title={`${greeting()}${me?.name ? `, ${firstName(me.name)}` : ''}`}
         description={`${fmtDate(d.today)} · ${summary}`}
-        actions={<Link to="/time/timer"><Button><Timer className="h-4 w-4" aria-hidden />{d.timer ? 'Open running timer' : 'Start a timer'}</Button></Link>}
+        actions={<span className="flex flex-wrap gap-2"><Button variant={clockedIn ? 'danger' : 'primary'} loading={attendanceBusy} onClick={attendanceAction}><Fingerprint className="h-4 w-4" aria-hidden />{clockedIn ? 'Clock out' : 'Clock in'}</Button><Link to="/time/timer"><Button variant="outline"><Timer className="h-4 w-4" aria-hidden />{d.timer ? 'Open timer' : 'Start timer'}</Button></Link></span>}
       />
+
+      <Card className={cn('border-2', clockedIn ? 'border-success/45 bg-success/5' : 'border-border')}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', clockedIn ? 'bg-success/15 text-success' : 'bg-muted text-subtle')}><Fingerprint className="h-6 w-6" /></span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{clockedIn ? `Clocked in since ${fmtDateTime(d.attendance.clockInAt)}` : d.attendance?.autoClockedOut ? `Automatically clocked out at ${fmtDateTime(d.attendance.clockOutAt)}` : d.attendance?.clockOutAt ? `Clocked out at ${fmtDateTime(d.attendance.clockOutAt)}` : 'You are not clocked in'}</p>
+            <p className="text-xs text-subtle">After 20 minutes without DP ONE activity (breaks excluded), attendance is clocked out automatically and both you and the administrators are notified.</p>
+          </div>
+          <Button className="h-11 px-5" variant={clockedIn ? 'danger' : 'primary'} loading={attendanceBusy} onClick={attendanceAction}><Fingerprint className="h-4 w-4" />{clockedIn ? 'Clock out now' : 'Clock in now'}</Button>
+        </div>
+      </Card>
 
       {d.timer && (
         <Link to="/time/timer" className="flex items-center gap-3 rounded-lg border border-primary/35 bg-primary/5 px-4 py-3 text-sm hover:bg-primary/10">

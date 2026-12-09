@@ -111,18 +111,19 @@ dashboardRouter.get('/dashboard/me', route(async (req, res) => {
   const todayStr = localDate(new Date(), TZ);
   const today = dateOnly(todayStr);
   const weekEnd = dateOnly(addDays(todayStr, 7));
-  const [todayTasks, upcoming, overdue, timer, approvals, weekMinutes, doneRecently, schedule, content] = await Promise.all([
+  const [todayTasks, upcoming, overdue, timer, attendance, approvals, weekMinutes, doneRecently, schedule, content] = await Promise.all([
     prisma.task.findMany({ where: { archived: false, status: { not: 'Done' }, assignees: { some: { userId: u.id } }, OR: [{ dueDate: today }, { startDate: { lte: today }, dueDate: { gte: today } }] }, include: { project: { select: { id: true, name: true } } }, orderBy: { priority: 'desc' } }),
     prisma.task.findMany({ where: { archived: false, status: { not: 'Done' }, assignees: { some: { userId: u.id } }, dueDate: { gt: today, lte: weekEnd } }, include: { project: { select: { id: true, name: true } } }, orderBy: { dueDate: 'asc' } }),
     prisma.task.findMany({ where: { archived: false, status: { not: 'Done' }, assignees: { some: { userId: u.id } }, dueDate: { lt: today } }, include: { project: { select: { id: true, name: true } } }, orderBy: { dueDate: 'asc' } }),
     prisma.timeEntry.findFirst({ where: { userId: u.id, status: { in: ['RUNNING', 'PAUSED'] } }, include: { task: { select: { title: true } } } }),
+    prisma.attendanceRecord.findFirst({ where: { userId: u.id, OR: [{ clockOutAt: null }, { workDate: today }] }, include: { breaks: true }, orderBy: { clockInAt: 'desc' } }),
     prisma.approvalStep.count({ where: { decision: 'PENDING', request: { status: 'PENDING' }, OR: [{ assigneeId: u.id }, { assigneeId: null, roleKey: u.roleKey }] } }),
     prisma.timeEntry.aggregate({ where: { userId: u.id, status: 'STOPPED', startedAt: { gte: new Date(`${addDays(todayStr, -6)}T00:00:00+05:30`) } }, _sum: { durationMinutes: true } }),
     prisma.task.count({ where: { assignees: { some: { userId: u.id } }, completedAt: { gte: new Date(Date.now() - 30 * 86400_000) } } }),
     u.employeeId ? prisma.workSchedule.findFirst({ where: { employeeId: u.employeeId }, orderBy: { effectiveFrom: 'desc' } }) : null,
     prisma.contentItem.findMany({ where: { archived: false, assignees: { some: { userId: u.id } }, statusKey: { notIn: ['published', 'monitoring', 'completed'] } }, select: { id: true, title: true, statusKey: true, internalDeadline: true, client: { select: { name: true } } }, orderBy: { internalDeadline: 'asc' }, take: 20 }),
   ]);
-  res.json({ data: { today: todayStr, todayTasks, upcoming, overdue, timer, pendingApprovals: approvals, last7DaysHours: Math.round(((weekMinutes._sum.durationMinutes ?? 0) / 60) * 10) / 10, completedLast30Days: doneRecently, schedule, content } });
+  res.json({ data: { today: todayStr, todayTasks, upcoming, overdue, timer, attendance, pendingApprovals: approvals, last7DaysHours: Math.round(((weekMinutes._sum.durationMinutes ?? 0) / 60) * 10) / 10, completedLast30Days: doneRecently, schedule, content } });
 }));
 
 dashboardRouter.put('/dashboard/widgets', route(async (req, res) => {

@@ -152,13 +152,13 @@ export function AttendancePage() {
   const list = useQuery({ queryKey: ['attendance', range], queryFn: () => get<{ data: any[] }>('/time/attendance', range) });
   const a = todayQ.data?.data;
   const openBreak = a?.breaks?.find((b: any) => !b.endedAt);
-  const act = async (x: string) => { try { await post(`/time/attendance/${x}`); qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['attendance'] }); } catch (e) { toast.error((e as Error).message); } };
+  const act = async (x: string) => { try { await post(`/time/attendance/${x}`); qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['attendance'] }); qc.invalidateQueries({ queryKey: ['me-dashboard'] }); } catch (e) { toast.error((e as Error).message); } };
   return (
     <div className="space-y-4">
       <PageHeader title="Attendance" description={can('attendance.manage') ? 'All employees (last 30 days)' : 'Your attendance (last 30 days)'} />
       <Card>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm">{!a ? 'Not clocked in today.' : a.clockOutAt ? `Clocked out at ${fmtDateTime(a.clockOutAt)}.` : `Clocked in at ${fmtDateTime(a.clockInAt)}${openBreak ? ' · on a break' : ''}.`}</p>
+          <p className="text-sm">{!a ? 'Not clocked in today.' : a.clockOutAt ? `${a.autoClockedOut ? 'Automatically clocked out' : 'Clocked out'} at ${fmtDateTime(a.clockOutAt)}.` : `Clocked in at ${fmtDateTime(a.clockInAt)}${openBreak ? ' · on a break' : ''}.`}</p>
           <div className="ml-auto flex gap-2">
             {(!a || a.clockOutAt) && <Button onClick={() => act('clock-in')}><LogIn className="h-4 w-4" />Clock in</Button>}
             {a && !a.clockOutAt && (openBreak ? <Button variant="outline" onClick={() => act('break-end')}><Coffee className="h-4 w-4" />End break</Button> : <Button variant="outline" onClick={() => act('break-start')}><Coffee className="h-4 w-4" />Start break</Button>)}
@@ -166,7 +166,7 @@ export function AttendancePage() {
           </div>
         </div>
       </Card>
-      <DataTable loading={list.isLoading} rows={list.data?.data ?? []} columns={[{ key: 'user', header: 'Employee', cell: (r) => r.user.name }, { key: 'workDate', header: 'Date', cell: (r) => fmtDate(r.workDate) }, { key: 'clockInAt', header: 'In', cell: (r) => fmtDateTime(r.clockInAt) }, { key: 'clockOutAt', header: 'Out', cell: (r) => fmtDateTime(r.clockOutAt) }, { key: 'breakMinutes', header: 'Breaks', align: 'right', cell: (r) => `${r.breakMinutes} min` }, { key: 'source', header: 'Source', cell: (r) => <Badge>{r.source}</Badge> }]} />
+      <DataTable loading={list.isLoading} rows={list.data?.data ?? []} columns={[{ key: 'user', header: 'Employee', cell: (r) => r.user.name }, { key: 'workDate', header: 'Date', cell: (r) => fmtDate(r.workDate) }, { key: 'clockInAt', header: 'In', cell: (r) => fmtDateTime(r.clockInAt) }, { key: 'clockOutAt', header: 'Out', cell: (r) => r.clockOutAt ? <span>{fmtDateTime(r.clockOutAt)}{r.autoClockedOut && <Badge tone="warning" className="ml-1">Auto</Badge>}</span> : '—' }, { key: 'breakMinutes', header: 'Breaks', align: 'right', cell: (r) => `${r.breakMinutes} min` }, { key: 'source', header: 'Source', cell: (r) => <Badge>{r.source}</Badge> }]} />
     </div>
   );
 }

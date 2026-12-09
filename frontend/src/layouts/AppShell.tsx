@@ -45,7 +45,7 @@ export function AppShell() {
   useEffect(() => {
     let socket = io(API_ORIGIN || undefined, { path: '/api/realtime', auth: { token: getToken() }, transports: ['websocket'] });
     const wire = () => {
-      socket.on('notification', (n: { title: string; body: string }) => { qc.invalidateQueries({ queryKey: ['notifications'] }); toast(n.title, { description: n.body }); });
+      socket.on('notification', (n: { title: string; body: string; type?: string }) => { qc.invalidateQueries({ queryKey: ['notifications'] }); if (n.type === 'attendance.auto_clock_out') { qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['me-dashboard'] }); } toast(n.title, { description: n.body }); });
       socket.on('chat:message', () => qc.invalidateQueries({ queryKey: ['chat'] }));
     };
     wire();
@@ -55,6 +55,21 @@ export function AppShell() {
 
   const notifications = useQuery({ queryKey: ['notifications', 'bell'], queryFn: () => get<{ data: { id: number; title: string; body: string; link: string | null; readAt: string | null; createdAt: string }[]; unread: number }>('/notifications', { limit: 15 }), refetchInterval: 60_000 });
   const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<{ data: { elapsedSeconds: number; status: string; serverTime: string } | null }>('/time/timer'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
+  const attendance = useQuery({ queryKey: ['attendance-today'], queryFn: () => get<{ data: { id: number; clockOutAt: string | null } | null }>('/time/attendance/today'), enabled: me?.kind !== 'CLIENT' && can('time.track'), refetchInterval: 60_000 });
+  const lastInteraction = useRef(Date.now());
+  useEffect(() => {
+    const active = attendance.data?.data && !attendance.data.data.clockOutAt;
+    if (!active) return;
+    const markActive = () => { lastInteraction.current = Date.now(); };
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
+    events.forEach((event) => window.addEventListener(event, markActive, { passive: true }));
+    const heartbeat = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastInteraction.current < 90_000) post('/time/attendance/heartbeat').catch(() => undefined);
+    };
+    heartbeat();
+    const interval = window.setInterval(heartbeat, 30_000);
+    return () => { window.clearInterval(interval); events.forEach((event) => window.removeEventListener(event, markActive)); };
+  }, [attendance.data?.data]);
   const [tick, setTick] = useState(0);
   useEffect(() => { const t = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(t); }, []);
   const timerShown = timer.data?.data ? timer.data.data.elapsedSeconds + (timer.data.data.status === 'RUNNING' ? Math.floor((Date.now() - (timer.dataUpdatedAt || Date.now())) / 1000) : 0) : null;

@@ -14,6 +14,7 @@ import { audit, getSetting } from '../../lib/services.js';
 import { AuthUser, currentUser, can, assertCan, staffOnly } from '../../middleware/auth.js';
 import { createApproval, registerApprovalEffects } from '../approvals/service.js';
 import { recalcTaskTime } from '../projects/service.js';
+import { attendanceWorkDate } from './attendance.js';
 
 export const timeRouter = Router();
 timeRouter.use('/time', staffOnly);
@@ -212,31 +213,37 @@ timeRouter.delete('/time/entries/:id', route(async (req, res) => {
 timeRouter.get('/time/attendance/today', route(async (req, res) => {
   const u = currentUser(req);
   const today = localDate(new Date(), TZ);
-  const row = await prisma.attendanceRecord.findFirst({ where: { userId: u.id, workDate: dateOnly(today) }, include: { breaks: true }, orderBy: { clockInAt: 'desc' } });
+  const row = await prisma.attendanceRecord.findFirst({ where: { userId: u.id, OR: [{ clockOutAt: null }, { workDate: dateOnly(today) }] }, include: { breaks: true }, orderBy: { clockInAt: 'desc' } });
   res.json({ data: row, serverTime: new Date().toISOString() });
+}));
+
+timeRouter.post('/time/attendance/heartbeat', route(async (req, res) => {
+  const u = currentUser(req);
+  const now = new Date();
+  const updated = await prisma.attendanceRecord.updateMany({ where: { userId: u.id, clockOutAt: null }, data: { lastActivityAt: now } });
+  res.json({ active: updated.count > 0, serverTime: now.toISOString() });
 }));
 
 timeRouter.post('/time/attendance/:action', route(async (req, res) => {
   const u = currentUser(req);
   const action = z.enum(['clock-in', 'clock-out', 'break-start', 'break-end']).parse(req.params.action);
   const now = new Date();
-  const today = localDate(now, TZ);
   const out = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM users WHERE id = ${u.id} FOR UPDATE`;
     const open = await tx.attendanceRecord.findFirst({ where: { userId: u.id, clockOutAt: null }, include: { breaks: true }, orderBy: { clockInAt: 'desc' } });
     if (action === 'clock-in') {
       if (open) throw conflict('You are already clocked in.');
-      return tx.attendanceRecord.create({ data: { userId: u.id, workDate: dateOnly(today), clockInAt: now, source: 'web' } });
+      return tx.attendanceRecord.create({ data: { userId: u.id, workDate: dateOnly(attendanceWorkDate(now)), clockInAt: now, lastActivityAt: now, source: 'web' } });
     }
     if (!open) throw conflict('You are not clocked in.');
     const openBreak = open.breaks.find((b) => !b.endedAt);
-    if (action === 'break-start') { if (openBreak) throw conflict('A break is already running.'); await tx.attendanceBreak.create({ data: { attendanceId: open.id, startedAt: now } }); }
-    if (action === 'break-end') { if (!openBreak) throw conflict('No break is running.'); await tx.attendanceBreak.update({ where: { id: openBreak.id }, data: { endedAt: now } }); }
+    if (action === 'break-start') { if (openBreak) throw conflict('A break is already running.'); await tx.attendanceBreak.create({ data: { attendanceId: open.id, startedAt: now } }); await tx.attendanceRecord.update({ where: { id: open.id }, data: { lastActivityAt: now } }); }
+    if (action === 'break-end') { if (!openBreak) throw conflict('No break is running.'); await tx.attendanceBreak.update({ where: { id: openBreak.id }, data: { endedAt: now } }); await tx.attendanceRecord.update({ where: { id: open.id }, data: { lastActivityAt: now } }); }
     if (action === 'clock-out') {
       if (openBreak) await tx.attendanceBreak.update({ where: { id: openBreak.id }, data: { endedAt: now } });
       const breaks = await tx.attendanceBreak.findMany({ where: { attendanceId: open.id } });
       const breakMinutes = Math.round(breaks.reduce((a, b) => a + ((b.endedAt ?? now).getTime() - b.startedAt.getTime()), 0) / 60000);
-      return tx.attendanceRecord.update({ where: { id: open.id }, data: { clockOutAt: now, breakMinutes } });
+      return tx.attendanceRecord.update({ where: { id: open.id }, data: { clockOutAt: now, lastActivityAt: now, breakMinutes, autoClockedOut: false } });
     }
     return tx.attendanceRecord.findUnique({ where: { id: open.id }, include: { breaks: true } });
   });

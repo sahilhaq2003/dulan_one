@@ -198,6 +198,27 @@ run('Dulan One API (integration)', () => {
     expect(inbox.body.data.some((r: { type: string }) => r.type === 'timesheet')).toBe(true);
   });
 
+  it('automatically clocks out idle attendance and notifies the employee and admins', async () => {
+    const clocked = await request(app).post('/api/time/attendance/clock-in').set(as('designer')).send({});
+    expect(clocked.status).toBe(200);
+    expect((await request(app).post('/api/time/attendance/heartbeat').set(as('designer')).send({})).status).toBe(200);
+    const attendanceId = clocked.body.data.id as number;
+    const { attendanceIdleSweep } = await import('../../modules/time/attendance.js');
+    // A running break pauses the idle timer.
+    expect((await request(app).post('/api/time/attendance/break-start').set(as('designer')).send({})).status).toBe(200);
+    await prisma.attendanceRecord.update({ where: { id: attendanceId }, data: { lastActivityAt: new Date(Date.now() - 45 * 60_000) } });
+    expect(await attendanceIdleSweep(new Date())).toBe(0);
+    expect((await request(app).post('/api/time/attendance/break-end').set(as('designer')).send({})).status).toBe(200);
+    const now = new Date();
+    await prisma.attendanceRecord.update({ where: { id: attendanceId }, data: { lastActivityAt: new Date(now.getTime() - 21 * 60_000) } });
+    expect(await attendanceIdleSweep(now)).toBe(1);
+    const attendance = await prisma.attendanceRecord.findUniqueOrThrow({ where: { id: attendanceId } });
+    expect(attendance.autoClockedOut).toBe(true);
+    expect(attendance.clockOutAt).not.toBeNull();
+    expect(await prisma.notification.count({ where: { userId: ids.designer, type: 'attendance.auto_clock_out', entityId: attendanceId } })).toBe(1);
+    expect(await prisma.notification.count({ where: { userId: ids.admin, type: 'attendance.auto_clock_out', entityId: attendanceId } })).toBe(1);
+  });
+
   it('content cannot be scheduled before approval and edits after approval revoke it', async () => {
     const c = await request(app).post('/api/social/content').set(as('mm')).send({ title: 'Post 1', clientId: ids.otherClient, contentTypeId: 1, platforms: ['facebook'], caption: 'Hello', assignees: [{ userId: ids.designer, role: 'designer' }] });
     expect(c.status).toBe(201);

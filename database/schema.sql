@@ -512,6 +512,8 @@ CREATE TABLE `attendance_records` (
   `workDate` DATE NOT NULL,
   `clockInAt` DATETIME(3) NOT NULL,
   `clockOutAt` DATETIME(3) NULL,
+  `lastActivityAt` DATETIME(3) NULL,
+  `autoClockedOut` BOOLEAN NOT NULL DEFAULT false,
   `breakMinutes` INTEGER NOT NULL DEFAULT 0,
   `source` VARCHAR(20) NOT NULL DEFAULT 'web',
   `note` TEXT NULL,
@@ -713,14 +715,40 @@ CREATE TABLE `leads` (
   `clientId` INTEGER NULL,
   `notes` TEXT NULL,
   `selectedServices` JSON NULL,
+  `campaignId` INTEGER NULL,
+  `campaignStatus` VARCHAR(40) NULL,
+  `statusReason` TEXT NULL,
+  `salesTrack` VARCHAR(20) NULL,
+  `metaLeadId` VARCHAR(80) NULL,
+  `jobTitle` VARCHAR(120) NULL,
+  `businessType` VARCHAR(120) NULL,
+  `marketingGoal` TEXT NULL,
+  `screeningNotes` TEXT NULL,
+  `intakeData` JSON NULL,
+  `introSentAt` DATETIME(3) NULL,
+  `infoPackSentAt` DATETIME(3) NULL,
+  `respondedAt` DATETIME(3) NULL,
+  `callBookedAt` DATETIME(3) NULL,
+  `lastCallAt` DATETIME(3) NULL,
+  `lastCallOutcome` VARCHAR(40) NULL,
+  `commMethod` VARCHAR(20) NULL,
+  `priority` VARCHAR(10) NULL,
+  `researchId` INTEGER NULL,
+  `assignedAt` DATETIME(3) NULL,
+  `approvedById` INTEGER NULL,
+  `approvedAt` DATETIME(3) NULL,
+  `approvalRemarks` TEXT NULL,
   `archived` BOOLEAN NOT NULL DEFAULT false,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updatedAt` DATETIME(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `leads_referenceNo_key`(`referenceNo`),
+  UNIQUE INDEX `leads_metaLeadId_key`(`metaLeadId`),
+  UNIQUE INDEX `leads_researchId_key`(`researchId`),
   INDEX `leads_stageId_idx`(`stageId`),
   INDEX `leads_ownerId_idx`(`ownerId`),
-  INDEX `leads_nextFollowUpAt_idx`(`nextFollowUpAt`)
+  INDEX `leads_nextFollowUpAt_idx`(`nextFollowUpAt`),
+  INDEX `leads_campaignId_campaignStatus_idx`(`campaignId`, `campaignStatus`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE `lead_import_batches` (
@@ -845,6 +873,12 @@ CREATE TABLE `sales_calls` (
   `reviewNote` TEXT NULL,
   `rate` DECIMAL(18, 2) NOT NULL DEFAULT 0,
   `reviewerId` INTEGER NULL,
+  `contactPerson` VARCHAR(190) NULL,
+  `customerResponse` TEXT NULL,
+  `requirements` TEXT NULL,
+  `objections` TEXT NULL,
+  `followUpDate` DATE NULL,
+  `remarks` TEXT NULL,
   `data` JSON NULL,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
@@ -892,9 +926,13 @@ CREATE TABLE `sales_commissions` (
 CREATE TABLE `message_templates` (
   `id` INTEGER NOT NULL AUTO_INCREMENT,
   `name` VARCHAR(120) NOT NULL,
+  `category` VARCHAR(40) NOT NULL DEFAULT 'general',
   `channel` VARCHAR(20) NOT NULL DEFAULT 'whatsapp',
   `body` TEXT NOT NULL,
+  `version` INTEGER NOT NULL DEFAULT 1,
+  `active` BOOLEAN NOT NULL DEFAULT true,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
@@ -2058,6 +2096,280 @@ CREATE TABLE `chat_reactions` (
   PRIMARY KEY (`messageId`, `userId`, `emoji`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
+CREATE TABLE `sales_campaigns` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `code` VARCHAR(40) NOT NULL,
+  `name` VARCHAR(190) NOT NULL,
+  `kind` VARCHAR(20) NOT NULL DEFAULT 'industry',
+  `status` VARCHAR(20) NOT NULL DEFAULT 'Draft',
+  `startDate` DATE NULL,
+  `endDate` DATE NULL,
+  `industries` JSON NULL,
+  `services` JSON NULL,
+  `channels` JSON NULL,
+  `objective` TEXT NULL,
+  `offer` TEXT NULL,
+  `targetLeads` INTEGER NULL,
+  `targetConversions` INTEGER NULL,
+  `budget` DECIMAL(18, 2) NULL,
+  `trialCapacity` INTEGER NULL,
+  `settings` JSON NULL,
+  `ownerId` INTEGER NULL,
+  `notes` TEXT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `sales_campaigns_code_key`(`code`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `campaign_packages` (
+  `campaignId` INTEGER NOT NULL,
+  `packageId` INTEGER NOT NULL,
+  `offerGroup` VARCHAR(4) NULL,
+  `position` INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (`campaignId`, `packageId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `trial_enrollments` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `referenceNo` VARCHAR(40) NOT NULL,
+  `campaignId` INTEGER NOT NULL,
+  `leadId` INTEGER NOT NULL,
+  `clientId` INTEGER NULL,
+  `projectId` INTEGER NULL,
+  `status` VARCHAR(40) NOT NULL DEFAULT 'Pending start',
+  `salesOwnerId` INTEGER NULL,
+  `marketingOwnerId` INTEGER NULL,
+  `producerId` INTEGER NULL,
+  `financeReviewerId` INTEGER NULL,
+  `agreementRef` VARCHAR(120) NULL,
+  `agreementVersion` VARCHAR(40) NULL,
+  `agreementSignedAt` DATE NULL,
+  `paidCurrency` CHAR(3) NULL,
+  `paidAmount` DECIMAL(18, 2) NULL,
+  `fxRate` DECIMAL(18, 6) NULL,
+  `verifiedUsd` DECIMAL(18, 2) NULL,
+  `paymentRef` VARCHAR(120) NULL,
+  `paymentDate` DATE NULL,
+  `paymentStatus` VARCHAR(20) NOT NULL DEFAULT 'Not received',
+  `paymentNotes` TEXT NULL,
+  `paymentVerifiedAt` DATETIME(3) NULL,
+  `paymentVerifiedById` INTEGER NULL,
+  `accountOwnership` VARCHAR(20) NULL,
+  `pageIds` TEXT NULL,
+  `accessStatus` VARCHAR(60) NULL,
+  `assetsReady` BOOLEAN NOT NULL DEFAULT false,
+  `capacityOverride` BOOLEAN NOT NULL DEFAULT false,
+  `capacityOverrideReason` TEXT NULL,
+  `startDate` DATE NULL,
+  `decisionDeadline` DATE NULL,
+  `activatedAt` DATETIME(3) NULL,
+  `activatedById` INTEGER NULL,
+  `deliverables` JSON NULL,
+  `adSpendUsd` DECIMAL(18, 2) NULL,
+  `adReconciledAt` DATETIME(3) NULL,
+  `interestLevel` VARCHAR(20) NULL,
+  `preferredPackageId` INTEGER NULL,
+  `responseNotes` TEXT NULL,
+  `conversionPackageId` INTEGER NULL,
+  `conversionGroup` VARCHAR(4) NULL,
+  `conversionFee` DECIMAL(18, 2) NULL,
+  `conversionAdBudget` DECIMAL(18, 2) NULL,
+  `conversionStartDate` DATE NULL,
+  `conversionScope` TEXT NULL,
+  `conversionRef` VARCHAR(120) NULL,
+  `conversionInvoiceId` INTEGER NULL,
+  `conversionRequestedAt` DATETIME(3) NULL,
+  `convertedAt` DATETIME(3) NULL,
+  `paidProjectId` INTEGER NULL,
+  `fallbackSentAt` DATETIME(3) NULL,
+  `closureRequestedAt` DATETIME(3) NULL,
+  `closureReason` VARCHAR(40) NULL,
+  `closureNotes` TEXT NULL,
+  `accountAction` TEXT NULL,
+  `finalNoticeAt` DATETIME(3) NULL,
+  `closedAt` DATETIME(3) NULL,
+  `closureApprovedById` INTEGER NULL,
+  `createdById` INTEGER NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `trial_enrollments_referenceNo_key`(`referenceNo`),
+  UNIQUE INDEX `trial_enrollments_leadId_key`(`leadId`),
+  INDEX `trial_enrollments_campaignId_status_idx`(`campaignId`, `status`),
+  INDEX `trial_enrollments_salesOwnerId_idx`(`salesOwnerId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `trial_milestones` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `trialId` INTEGER NOT NULL,
+  `key` VARCHAR(40) NOT NULL,
+  `label` VARCHAR(190) NOT NULL,
+  `owner` VARCHAR(20) NOT NULL DEFAULT 'sales',
+  `dueDate` DATE NOT NULL,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'Pending',
+  `template` VARCHAR(120) NULL,
+  `isReport` BOOLEAN NOT NULL DEFAULT false,
+  `description` TEXT NULL,
+  `evidence` TEXT NULL,
+  `data` JSON NULL,
+  `completedAt` DATETIME(3) NULL,
+  `completedById` INTEGER NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `trial_milestones_trialId_key_key`(`trialId`, `key`),
+  INDEX `trial_milestones_dueDate_status_idx`(`dueDate`, `status`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `training_programs` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `title` VARCHAR(190) NOT NULL,
+  `description` TEXT NULL,
+  `audience` VARCHAR(20) NOT NULL DEFAULT 'all',
+  `durationDays` INTEGER NOT NULL DEFAULT 5,
+  `passMark` INTEGER NOT NULL DEFAULT 80,
+  `status` VARCHAR(20) NOT NULL DEFAULT 'Active',
+  `seedKey` VARCHAR(60) NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `training_programs_seedKey_key`(`seedKey`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `training_modules` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `programId` INTEGER NOT NULL,
+  `day` INTEGER NOT NULL,
+  `position` INTEGER NOT NULL DEFAULT 1,
+  `title` VARCHAR(190) NOT NULL,
+  `track` VARCHAR(20) NOT NULL DEFAULT 'all',
+  `minutes` INTEGER NOT NULL DEFAULT 20,
+  `content` LONGTEXT NULL,
+  `script` LONGTEXT NULL,
+  `videoUrl` VARCHAR(255) NULL,
+  `quiz` JSON NULL,
+  `practical` TEXT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  INDEX `training_modules_programId_day_position_idx`(`programId`, `day`, `position`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `training_enrollments` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `programId` INTEGER NOT NULL,
+  `userId` INTEGER NOT NULL,
+  `track` VARCHAR(20) NOT NULL DEFAULT 'inbound',
+  `status` VARCHAR(20) NOT NULL DEFAULT 'Assigned',
+  `startDate` DATE NOT NULL,
+  `dueDate` DATE NOT NULL,
+  `score` INTEGER NULL,
+  `assignedById` INTEGER NULL,
+  `submittedAt` DATETIME(3) NULL,
+  `completedAt` DATETIME(3) NULL,
+  `reviewedById` INTEGER NULL,
+  `reviewedAt` DATETIME(3) NULL,
+  `reviewNotes` TEXT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `training_enrollments_programId_userId_key`(`programId`, `userId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `training_progress` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `enrollmentId` INTEGER NOT NULL,
+  `moduleId` INTEGER NOT NULL,
+  `attempts` INTEGER NOT NULL DEFAULT 0,
+  `quizScore` INTEGER NULL,
+  `answers` JSON NULL,
+  `practicalResponse` TEXT NULL,
+  `completedAt` DATETIME(3) NULL,
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `training_progress_enrollmentId_moduleId_key`(`enrollmentId`, `moduleId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `lead_research` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `referenceNo` VARCHAR(40) NOT NULL,
+  `researcherId` INTEGER NOT NULL,
+  `status` VARCHAR(30) NOT NULL DEFAULT 'Draft',
+  `campaignId` INTEGER NULL,
+  `companyName` VARCHAR(190) NOT NULL,
+  `industry` VARCHAR(120) NULL,
+  `businessType` VARCHAR(120) NULL,
+  `address` TEXT NULL,
+  `contactPerson` VARCHAR(190) NULL,
+  `designation` VARCHAR(120) NULL,
+  `phone` VARCHAR(60) NULL,
+  `whatsapp` VARCHAR(60) NULL,
+  `email` VARCHAR(190) NULL,
+  `website` VARCHAR(500) NULL,
+  `facebook` VARCHAR(500) NULL,
+  `instagram` VARCHAR(500) NULL,
+  `linkedin` VARCHAR(500) NULL,
+  `description` TEXT NULL,
+  `digitalPresence` TEXT NULL,
+  `problems` TEXT NULL,
+  `opportunities` TEXT NULL,
+  `competitors` TEXT NULL,
+  `findings` TEXT NULL,
+  `services` JSON NULL,
+  `priority` VARCHAR(10) NOT NULL DEFAULT 'Medium',
+  `recommendedMethod` VARCHAR(20) NULL,
+  `methodReason` TEXT NULL,
+  `submittedAt` DATETIME(3) NULL,
+  `reviewedById` INTEGER NULL,
+  `reviewedAt` DATETIME(3) NULL,
+  `reviewNotes` TEXT NULL,
+  `approvedById` INTEGER NULL,
+  `approvedAt` DATETIME(3) NULL,
+  `approvalRemarks` TEXT NULL,
+  `finalMethod` VARCHAR(20) NULL,
+  `assignedToId` INTEGER NULL,
+  `initialProbability` INTEGER NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `lead_research_referenceNo_key`(`referenceNo`),
+  INDEX `lead_research_researcherId_status_idx`(`researcherId`, `status`),
+  INDEX `lead_research_status_submittedAt_idx`(`status`, `submittedAt`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `lead_email_activities` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `researchId` INTEGER NULL,
+  `leadId` INTEGER NULL,
+  `userId` INTEGER NULL,
+  `recipient` VARCHAR(190) NULL,
+  `subject` VARCHAR(255) NOT NULL,
+  `content` TEXT NULL,
+  `sentAt` DATETIME(3) NOT NULL,
+  `replyStatus` VARCHAR(30) NOT NULL DEFAULT 'Awaiting Response',
+  `replyContent` TEXT NULL,
+  `replyAt` DATETIME(3) NULL,
+  `outcome` VARCHAR(40) NULL,
+  `followUpDate` DATE NULL,
+  `remarks` TEXT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  INDEX `lead_email_activities_researchId_sentAt_idx`(`researchId`, `sentAt`),
+  INDEX `lead_email_activities_leadId_sentAt_idx`(`leadId`, `sentAt`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `lead_probability_changes` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `leadId` INTEGER NOT NULL,
+  `fromPct` INTEGER NULL,
+  `toPct` INTEGER NOT NULL,
+  `reason` TEXT NOT NULL,
+  `userId` INTEGER NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  INDEX `lead_probability_changes_leadId_createdAt_idx`(`leadId`, `createdAt`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
 -- Foreign keys
 ALTER TABLE `role_permissions` ADD CONSTRAINT `role_permissions_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `users` ADD CONSTRAINT `users_roleId_fkey` FOREIGN KEY (`roleId`) REFERENCES `roles`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -2110,6 +2422,8 @@ ALTER TABLE `clients` ADD CONSTRAINT `clients_accountManagerId_fkey` FOREIGN KEY
 ALTER TABLE `clients` ADD CONSTRAINT `clients_sourceLeadId_fkey` FOREIGN KEY (`sourceLeadId`) REFERENCES `leads`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `client_contacts` ADD CONSTRAINT `client_contacts_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `client_social_profiles` ADD CONSTRAINT `client_social_profiles_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `leads` ADD CONSTRAINT `leads_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `leads` ADD CONSTRAINT `leads_researchId_fkey` FOREIGN KEY (`researchId`) REFERENCES `lead_research`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `leads` ADD CONSTRAINT `leads_industryId_fkey` FOREIGN KEY (`industryId`) REFERENCES `industries`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `leads` ADD CONSTRAINT `leads_packageId_fkey` FOREIGN KEY (`packageId`) REFERENCES `service_packages`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `leads` ADD CONSTRAINT `leads_stageId_fkey` FOREIGN KEY (`stageId`) REFERENCES `pipeline_stages`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -2252,6 +2566,20 @@ ALTER TABLE `chat_messages` ADD CONSTRAINT `chat_messages_userId_fkey` FOREIGN K
 ALTER TABLE `chat_messages` ADD CONSTRAINT `chat_messages_replyToId_fkey` FOREIGN KEY (`replyToId`) REFERENCES `chat_messages`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `chat_reactions` ADD CONSTRAINT `chat_reactions_messageId_fkey` FOREIGN KEY (`messageId`) REFERENCES `chat_messages`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `chat_reactions` ADD CONSTRAINT `chat_reactions_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `sales_campaigns` ADD CONSTRAINT `sales_campaigns_ownerId_fkey` FOREIGN KEY (`ownerId`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `campaign_packages` ADD CONSTRAINT `campaign_packages_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_leadId_fkey` FOREIGN KEY (`leadId`) REFERENCES `leads`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `trial_milestones` ADD CONSTRAINT `trial_milestones_trialId_fkey` FOREIGN KEY (`trialId`) REFERENCES `trial_enrollments`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `training_modules` ADD CONSTRAINT `training_modules_programId_fkey` FOREIGN KEY (`programId`) REFERENCES `training_programs`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `training_enrollments` ADD CONSTRAINT `training_enrollments_programId_fkey` FOREIGN KEY (`programId`) REFERENCES `training_programs`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `training_enrollments` ADD CONSTRAINT `training_enrollments_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `training_progress` ADD CONSTRAINT `training_progress_enrollmentId_fkey` FOREIGN KEY (`enrollmentId`) REFERENCES `training_enrollments`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `training_progress` ADD CONSTRAINT `training_progress_moduleId_fkey` FOREIGN KEY (`moduleId`) REFERENCES `training_modules`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `lead_email_activities` ADD CONSTRAINT `lead_email_activities_researchId_fkey` FOREIGN KEY (`researchId`) REFERENCES `lead_research`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `lead_email_activities` ADD CONSTRAINT `lead_email_activities_leadId_fkey` FOREIGN KEY (`leadId`) REFERENCES `leads`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `lead_probability_changes` ADD CONSTRAINT `lead_probability_changes_leadId_fkey` FOREIGN KEY (`leadId`) REFERENCES `leads`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- Full-text search for chat (Prisma does not manage this index)
 CREATE FULLTEXT INDEX `chat_messages_body_ft` ON `chat_messages`(`body`);

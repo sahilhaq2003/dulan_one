@@ -14,6 +14,7 @@ import { notify, enqueueJob, usersWithPermission, audit } from '../lib/services.
 import { sendEmail, claudeComplete, triggerN8n, metaPublish, signedMediaToken, recordRun, googleCalendarInsert } from '../integrations/index.js';
 import { env } from '../config/env.js';
 import { currentContentHash, markPublishedIfComplete } from '../modules/social/router.js';
+import { attendanceIdleSweep } from '../modules/time/attendance.js';
 
 type Handler = (payload: Record<string, any>) => Promise<void>;
 const WORKER = `${os.hostname()}-${process.pid}`;
@@ -195,11 +196,18 @@ async function recoverStale() {
   await prisma.job.updateMany({ where: { status: 'RUNNING', lockedAt: { lt: new Date(Date.now() - 15 * 60_000) } }, data: { status: 'FAILED', lastError: 'Worker stopped while running; retrying.' } });
 }
 
+let lastAttendanceSweepMinute = '';
 async function schedule() {
   const now = new Date();
   const local = new Date(now.getTime() + 330 * 60_000);
   // Daily sweep once per local day after 07:00 Asia/Colombo.
   if (local.getUTCHours() >= 7) await enqueueJob(prisma, 'sweep.daily', {}, { uniqueKey: `sweep.daily:${local.toISOString().slice(0, 10)}` });
+  // Row locking makes this safe when more than one worker runs the sweep.
+  const minute = now.toISOString().slice(0, 16);
+  if (minute !== lastAttendanceSweepMinute) {
+    lastAttendanceSweepMinute = minute;
+    await attendanceIdleSweep(now);
+  }
 }
 
 let stopping = false;
