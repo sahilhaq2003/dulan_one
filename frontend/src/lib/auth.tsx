@@ -4,6 +4,7 @@ import { scopeFor, Grant } from '@dulan/domain';
 import { api, post, refreshSession, setToken, ApiError } from './api';
 
 export const JUST_LOGGED_IN_KEY = 'dp-just-logged-in';
+const SESSION_SEEN_KEY = 'dp-session-seen';
 
 export interface Me {
   id: number; name: string; email: string; kind: 'STAFF' | 'CLIENT' | 'CONTRACTOR'; role: string; clientId: number | null; departmentId: number | null; employeeId: number | null;
@@ -28,7 +29,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Always leave the loading state, even if the API is unreachable (network/TLS error).
     (async () => {
-      try { if (await refreshSession()) await reload(); } catch { setMe(null); } finally { setLoading(false); }
+      try {
+        if (await refreshSession()) {
+          // Reopening the app with a saved session (common on phones) counts as a sign-in
+          // once per tab/app session; reloads within the same tab do not.
+          try { if (!sessionStorage.getItem(SESSION_SEEN_KEY)) sessionStorage.setItem(JUST_LOGGED_IN_KEY, '1'); } catch { /* storage unavailable */ }
+          await reload();
+        }
+      } catch { setMe(null); } finally {
+        try { sessionStorage.setItem(SESSION_SEEN_KEY, '1'); } catch { /* storage unavailable */ }
+        setLoading(false);
+      }
     })();
   }, [reload]);
   const login = useCallback(async (email: string, password: string, otp?: string) => {

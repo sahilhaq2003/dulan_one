@@ -36,8 +36,18 @@ export function ClockInPrompt({ name, attendance, loaded }: { name: string; atte
     return () => window.clearInterval(t);
   }, [open]);
 
+  // Clocking in must be a deliberate press. The Enter key or tap that submitted the
+  // login form can otherwise land on this button the moment the popup appears.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!open) { setArmed(false); return; }
+    const t = window.setTimeout(() => setArmed(true), 1000);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
   const close = () => setOpen(false);
-  const clockIn = async () => {
+  const clockIn = async (e: { isTrusted: boolean }) => {
+    if (!armed || busy || !e.isTrusted) return;
     setBusy(true);
     try {
       await post('/time/attendance/clock-in');
@@ -57,7 +67,7 @@ export function ClockInPrompt({ name, attendance, loaded }: { name: string; atte
     <Dialog.Root open={open} onOpenChange={(o) => { if (!o) close(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="animate-fade-in fixed inset-0 z-50 bg-navy/50 backdrop-blur-sm" />
-        <Dialog.Content className="animate-modal-in fixed left-1/2 top-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl focus:outline-none">
+        <Dialog.Content onOpenAutoFocus={(e) => e.preventDefault()} className="animate-modal-in fixed left-1/2 top-1/2 z-50 max-h-[92dvh] w-[92vw] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-surface shadow-2xl focus:outline-none">
           <Dialog.Close className="absolute right-3 top-3 rounded-md p-1.5 text-subtle hover:bg-muted" aria-label="Close"><X className="h-4 w-4" /></Dialog.Close>
           <div className="flex flex-col items-center px-6 pb-6 pt-8 text-center">
             <span className="relative flex h-20 w-20 items-center justify-center">
@@ -70,7 +80,7 @@ export function ClockInPrompt({ name, attendance, loaded }: { name: string; atte
               <p className="font-mono text-3xl font-semibold tabular-nums tracking-tight">{clock}</p>
               <p className="mt-0.5 text-xs text-subtle">{date}</p>
             </div>
-            <Button className="mt-5 h-12 w-full text-base font-semibold shadow-sm" loading={busy} onClick={clockIn} autoFocus>
+            <Button className="mt-5 h-12 w-full text-base font-semibold shadow-sm" loading={busy} disabled={!armed} onClick={clockIn}>
               {!busy && <LogIn className="h-5 w-5" aria-hidden />}Clock in now
             </Button>
             <button type="button" className="mt-2 h-10 w-full rounded-md text-sm font-medium text-subtle hover:bg-muted hover:text-fg" onClick={close} disabled={busy}>Not now</button>
