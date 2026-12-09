@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -6,13 +6,13 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGri
 import {
   Maximize2, Target, Building2, FolderPlus, ListPlus, Receipt, Banknote, CalendarPlus, Timer, Plane, CheckSquare, BarChart3, RefreshCw, SlidersHorizontal,
   AlertTriangle, CheckCircle2, FolderKanban, Wallet, TrendingUp, Clock, Megaphone, CalendarClock, Bell, Activity, ChevronRight, ClipboardList, Fingerprint,
-  Zap, RotateCcw, ListChecks, Users, LucideIcon,
+  Zap, RotateCcw, ListChecks, Users, LucideIcon, LogIn, LogOut, Coffee, Play, Info,
 } from 'lucide-react';
 import { get, post, put } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, SectionTitle, Skeleton, statusTone } from '@/components/ui';
+import { Badge, Button, Card, Confirm,EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, SectionTitle, Skeleton, statusTone } from '@/components/ui';
 import { RefSelect } from '@/modules/resources/ResourceForm';
-import { cn, money, fmtDate, fmtDateTime, today, addDays, titleCase, TZ } from '@/lib/utils';
+import { cn, money, fmtDate, fmtDateTime, today, addDays, titleCase, TZ, hours } from '@/lib/utils';
 
 const WIDGETS: [string, string][] = [['finance-chart', 'Revenue and expenses chart'], ['project-progress', 'Project progress'], ['time-departments', 'Hours by department'], ['department-performance', 'Department performance'], ['deadlines', 'Upcoming deadlines'], ['meetings', 'Upcoming meetings'], ['activity', 'Recent company activity'], ['notifications', 'Important notifications']];
 const firstOfMonth = () => `${today().slice(0, 7)}-01`;
@@ -277,26 +277,109 @@ export function CompanyDashboard() {
 
 /* ------------------------------------------------------------ my workspace */
 
-export function MyWorkspace() {
-  const { me } = useAuth();
-  const nav = useNavigate();
+type AttendanceToday = { id: number; clockInAt: string; clockOutAt: string | null; autoClockedOut?: boolean; breaks?: { id: number; startedAt: string; endedAt: string | null }[] } | null;
+
+const timeOnly = (v: string) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: TZ }).format(new Date(v));
+const clockFace = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map((n) => String(n).padStart(2, '0')).join(':');
+};
+
+/** Attendance clock: one clear primary action plus a live worked-time readout. */
+function ClockCard({ attendance: a, onChanged }: { attendance: AttendanceToday; onChanged: () => unknown }) {
   const qc = useQueryClient();
-  const [attendanceBusy, setAttendanceBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirmOut, setConfirmOut] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const clockedIn = !!a && !a.clockOutAt;
+  const openBreak = clockedIn ? a!.breaks?.find((b) => !b.endedAt) : undefined;
+  useEffect(() => {
+    if (!clockedIn) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [clockedIn]);
+
+  const end = a?.clockOutAt ? new Date(a.clockOutAt).getTime() : now;
+  const breakMs = (a?.breaks ?? []).reduce((t, b) => t + Math.max(0, (b.endedAt ? new Date(b.endedAt).getTime() : end) - new Date(b.startedAt).getTime()), 0);
+  const workedMs = a ? end - new Date(a.clockInAt).getTime() - breakMs : 0;
+  const state: 'off' | 'on' | 'break' = !clockedIn ? 'off' : openBreak ? 'break' : 'on';
+
+  const act = async (action: 'clock-in' | 'clock-out' | 'break-start' | 'break-end', message: string) => {
+    setBusy(action);
+    try {
+      await post(`/time/attendance/${action}`);
+      toast.success(message);
+      await onChanged();
+      await Promise.all([qc.invalidateQueries({ queryKey: ['attendance-today'] }), qc.invalidateQueries({ queryKey: ['attendance'] })]);
+    } catch (e) { toast.error((e as Error).message); } finally { setBusy(null); }
+  };
+
+  const tone = { on: 'border-success/40', break: 'border-warning/40', off: 'border-border' }[state];
+  const pill = {
+    on: <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2.5 py-1 text-xs font-semibold text-success"><span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-success" /></span>On the clock</span>,
+    break: <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2.5 py-1 text-xs font-semibold text-warning"><Coffee className="h-3.5 w-3.5" aria-hidden />On a break</span>,
+    off: <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-subtle"><span className="h-2 w-2 rounded-full bg-subtle/60" />Off the clock</span>,
+  }[state];
+  const detail = !a
+    ? 'You have not clocked in today.'
+    : clockedIn
+      ? `Started ${timeOnly(a.clockInAt)}${breakMs >= 60_000 ? ` · Breaks ${Math.round(breakMs / 60_000)} min` : ''}${openBreak ? ` · Break since ${timeOnly(openBreak.startedAt)}` : ''}`
+      : `${timeOnly(a.clockInAt)} – ${timeOnly(a.clockOutAt!)}${a.autoClockedOut ? ' · Clocked out automatically (no activity)' : ''}`;
+
+  return (
+    <section className={cn('overflow-hidden rounded-xl border-2 bg-surface shadow-sm', tone)} aria-label="Attendance">
+      <div className="flex flex-col gap-5 p-5 md:flex-row md:items-center md:justify-between">
+        <div className="flex min-w-0 items-center gap-4">
+          <span className={cn('flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl', state === 'on' ? 'bg-success/15 text-success' : state === 'break' ? 'bg-warning/15 text-warning' : 'bg-primary/10 text-primary')}><Fingerprint className="h-7 w-7" aria-hidden /></span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">{pill}<span className="text-xs text-subtle">Attendance · {fmtDate(new Date().toISOString())}</span></div>
+            <p className="mt-1.5 font-mono text-3xl font-semibold tabular-nums tracking-tight" aria-live="off">{clockFace(workedMs)}</p>
+            <p className="mt-0.5 truncate text-sm text-subtle">{a ? (clockedIn ? 'Worked today' : 'Worked') : ''}{a ? ' · ' : ''}{detail}</p>
+          </div>
+        </div>
+        <div className="flex w-full flex-col gap-2 sm:flex-row md:w-auto">
+          {state === 'off' && (
+            <Button className="h-12 w-full px-8 text-base font-semibold shadow-sm sm:w-auto" loading={busy === 'clock-in'} disabled={!!busy} onClick={() => act('clock-in', 'Clocked in. Have a productive day!')}>
+              {busy !== 'clock-in' && <LogIn className="h-5 w-5" aria-hidden />}Clock in
+            </Button>
+          )}
+          {state !== 'off' && (
+            <>
+              <Button variant="outline" className="h-12 w-full px-5 text-base sm:w-auto" loading={busy === 'break-start' || busy === 'break-end'} disabled={!!busy} onClick={() => (openBreak ? act('break-end', 'Welcome back — break ended.') : act('break-start', 'Break started.'))}>
+                {!busy && (openBreak ? <Play className="h-5 w-5" aria-hidden /> : <Coffee className="h-5 w-5" aria-hidden />)}{openBreak ? 'End break' : 'Take a break'}
+              </Button>
+              <Button variant="danger" className="h-12 w-full px-8 text-base font-semibold shadow-sm sm:w-auto" loading={busy === 'clock-out'} disabled={!!busy} onClick={() => setConfirmOut(true)}>
+                {busy !== 'clock-out' && <LogOut className="h-5 w-5" aria-hidden />}Clock out
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="flex items-start gap-2 border-t border-border bg-muted/40 px-5 py-2.5 text-xs text-subtle">
+        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span>You are clocked out automatically after 20 minutes without activity in DP ONE (breaks don't count). You and the administrators are notified. <Link to="/time/attendance" className="font-medium text-primary hover:underline">View attendance history</Link></span>
+      </div>
+      <Confirm
+        open={confirmOut}
+        onOpenChange={setConfirmOut}
+        title="Clock out now?"
+        body={`You've worked ${hours(Math.floor(workedMs / 60_000))} today. Clocking out ends your attendance for this session${openBreak ? ' and your current break' : ''}.`}
+        confirmLabel="Clock out"
+        danger
+        onConfirm={() => act('clock-out', 'Clocked out. See you next time!')}
+      />
+    </section>
+  );
+}
+
+export function MyWorkspace() {
+  const { me, can } = useAuth();
+  const nav = useNavigate();
   const q = useQuery({ queryKey: ['me-dashboard'], queryFn: () => get<{ data: any }>('/dashboard/me') });
   const d = q.data?.data;
   const TaskList = ({ items, empty }: { items: any[]; empty: string }) => !items.length ? <EmptyState icon={<CheckCircle2 className="h-8 w-8 text-success" />} title={empty} /> : <ul className="divide-y divide-border text-sm">{items.map((t) => <li key={t.id} className="flex items-center justify-between gap-2 py-2"><Link to={`/tasks/${t.id}`} className="min-w-0 truncate hover:underline">{t.title} <span className="text-xs text-subtle">{t.project?.name}</span></Link><span className="flex shrink-0 items-center gap-2"><Badge tone={statusTone(t.priority)}>{titleCase(t.priority)}</Badge><span className="text-xs text-subtle">{fmtDate(t.dueDate)}</span></span></li>)}</ul>;
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   if (!d) return <div className="space-y-3"><Skeleton className="h-16" /><Skeleton className="h-20" /><Skeleton className="h-96" /></div>;
-  const clockedIn = !!d.attendance && !d.attendance.clockOutAt;
-  const attendanceAction = async () => {
-    setAttendanceBusy(true);
-    try {
-      await post(`/time/attendance/${clockedIn ? 'clock-out' : 'clock-in'}`);
-      toast.success(clockedIn ? 'Clocked out' : 'Clocked in');
-      await q.refetch();
-      await Promise.all([qc.invalidateQueries({ queryKey: ['attendance-today'] }), qc.invalidateQueries({ queryKey: ['attendance'] })]);
-    } catch (e) { toast.error((e as Error).message); } finally { setAttendanceBusy(false); }
-  };
 
   const actions: QuickAction[] = [
     { label: d.timer ? 'Open timer' : 'Start timer', description: d.timer ? `Running: ${d.timer.task?.title ?? 'timer'}` : 'Track your time', to: '/time/timer', icon: Timer, permission: 'time.track' },
@@ -317,19 +400,10 @@ export function MyWorkspace() {
       <PageHeader
         title={`${greeting()}${me?.name ? `, ${firstName(me.name)}` : ''}`}
         description={`${fmtDate(d.today)} · ${summary}`}
-        actions={<span className="flex flex-wrap gap-2"><Button variant={clockedIn ? 'danger' : 'primary'} loading={attendanceBusy} onClick={attendanceAction}><Fingerprint className="h-4 w-4" aria-hidden />{clockedIn ? 'Clock out' : 'Clock in'}</Button><Link to="/time/timer"><Button variant="outline"><Timer className="h-4 w-4" aria-hidden />{d.timer ? 'Open timer' : 'Start timer'}</Button></Link></span>}
+        actions={<Link to="/time/timer"><Button variant="outline"><Timer className="h-4 w-4" aria-hidden />{d.timer ? 'Open timer' : 'Start timer'}</Button></Link>}
       />
 
-      <Card className={cn('border-2', clockedIn ? 'border-success/45 bg-success/5' : 'border-border')}>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-full', clockedIn ? 'bg-success/15 text-success' : 'bg-muted text-subtle')}><Fingerprint className="h-6 w-6" /></span>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold">{clockedIn ? `Clocked in since ${fmtDateTime(d.attendance.clockInAt)}` : d.attendance?.autoClockedOut ? `Automatically clocked out at ${fmtDateTime(d.attendance.clockOutAt)}` : d.attendance?.clockOutAt ? `Clocked out at ${fmtDateTime(d.attendance.clockOutAt)}` : 'You are not clocked in'}</p>
-            <p className="text-xs text-subtle">After 20 minutes without DP ONE activity (breaks excluded), attendance is clocked out automatically and both you and the administrators are notified.</p>
-          </div>
-          <Button className="h-11 px-5" variant={clockedIn ? 'danger' : 'primary'} loading={attendanceBusy} onClick={attendanceAction}><Fingerprint className="h-4 w-4" />{clockedIn ? 'Clock out now' : 'Clock in now'}</Button>
-        </div>
-      </Card>
+      {can('time.track') && <ClockCard attendance={d.attendance} onChanged={() => q.refetch()} />}
 
       {d.timer && (
         <Link to="/time/timer" className="flex items-center gap-3 rounded-lg border border-primary/35 bg-primary/5 px-4 py-3 text-sm hover:bg-primary/10">
