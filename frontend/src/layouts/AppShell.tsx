@@ -207,7 +207,7 @@ export function AppShell() {
           </Suspense>
         </main>
       </div>
-      {me && me.kind !== 'CLIENT' && can('time.track') && <ClockInPrompt userId={me.id} name={me.name} attendance={attendance.data?.data ?? null} loaded={attendance.isSuccess} />}
+      {me && me.kind !== 'CLIENT' && can('time.track') && <ClockInPrompt name={me.name} attendance={attendance.data?.data ?? null} loaded={attendance.isSuccess} />}
       {panelVisible && (
         <div className="fixed inset-0 z-40 flex justify-end lg:static lg:inset-auto lg:z-auto lg:flex-none">
           <div className="animate-fade-in absolute inset-0 bg-navy/40 lg:hidden" onClick={() => setChatOpen(false)} aria-hidden />

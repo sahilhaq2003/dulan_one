@@ -3,6 +3,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { scopeFor, Grant } from '@dulan/domain';
 import { api, post, refreshSession, setToken, ApiError } from './api';
 
+export const JUST_LOGGED_IN_KEY = 'dp-just-logged-in';
+
 export interface Me {
   id: number; name: string; email: string; kind: 'STAFF' | 'CLIENT' | 'CONTRACTOR'; role: string; clientId: number | null; departmentId: number | null; employeeId: number | null;
   permissions: Grant[]; isAdmin: boolean; preferences: { theme: string; sidebar: string; dashboard: unknown };
@@ -34,6 +36,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (r.mfaRequired) return 'mfa' as const;
     if (!r.accessToken) throw new ApiError(500, 'LOGIN', 'Login failed.');
     setToken(r.accessToken);
+    // Marks a fresh sign-in so employees are asked to clock in (see ClockInPrompt).
+    try { sessionStorage.setItem(JUST_LOGGED_IN_KEY, '1'); } catch { /* storage unavailable */ }
     await reload();
     return 'ok' as const;
   }, [reload]);

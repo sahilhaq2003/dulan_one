@@ -5,30 +5,30 @@ import { toast } from 'sonner';
 import { Fingerprint, LogIn, Info, X } from 'lucide-react';
 import { post } from '@/lib/api';
 import { Button } from '@/components/ui';
-import { TZ, today } from '@/lib/utils';
+import { TZ } from '@/lib/utils';
+import { JUST_LOGGED_IN_KEY } from '@/lib/auth';
 
-type Attendance = { id: number; workDate: string; clockOutAt: string | null } | null;
+type Attendance = { id: number; clockOutAt: string | null } | null;
 
-const storageKey = (userId: number) => `dp-clock-prompt:${userId}:${today()}`;
+const justLoggedIn = () => { try { return sessionStorage.getItem(JUST_LOGGED_IN_KEY) === '1'; } catch { return false; } };
+const clearLoginFlag = () => { try { sessionStorage.removeItem(JUST_LOGGED_IN_KEY); } catch { /* ignore */ } };
 
 /**
- * Shown to employees the first time they open DP ONE each day (Asia/Colombo)
- * when they have not clocked in yet. Dismissal is remembered for the day.
+ * Shown to employees after every sign-in when they are not clocked in.
+ * The login flow sets a per-tab flag; the prompt consumes it once.
  */
-export function ClockInPrompt({ userId, name, attendance, loaded }: { userId: number; name: string; attendance: Attendance; loaded: boolean }) {
+export function ClockInPrompt({ name, attendance, loaded }: { name: string; attendance: Attendance; loaded: boolean }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    if (!loaded) return;
-    const clockedIn = !!attendance && !attendance.clockOutAt;
-    const workedToday = !!attendance && String(attendance.workDate).slice(0, 10) === today();
-    if (clockedIn || workedToday) return;
-    try { if (localStorage.getItem(storageKey(userId))) return; } catch { /* storage unavailable: still prompt */ }
+    if (!loaded || !justLoggedIn()) return;
+    clearLoginFlag();
+    if (attendance && !attendance.clockOutAt) return; // already clocked in
     setOpen(true);
-  }, [loaded, attendance, userId]);
+  }, [loaded, attendance]);
 
   useEffect(() => {
     if (!open) return;
@@ -36,13 +36,11 @@ export function ClockInPrompt({ userId, name, attendance, loaded }: { userId: nu
     return () => window.clearInterval(t);
   }, [open]);
 
-  const remember = () => { try { localStorage.setItem(storageKey(userId), '1'); } catch { /* ignore */ } };
-  const close = () => { remember(); setOpen(false); };
+  const close = () => setOpen(false);
   const clockIn = async () => {
     setBusy(true);
     try {
       await post('/time/attendance/clock-in');
-      remember();
       setOpen(false);
       toast.success('Clocked in. Have a productive day!');
       await Promise.all(['attendance-today', 'attendance', 'me-dashboard'].map((k) => qc.invalidateQueries({ queryKey: [k] })));
@@ -67,7 +65,7 @@ export function ClockInPrompt({ userId, name, attendance, loaded }: { userId: nu
               <span className="relative flex h-20 w-20 items-center justify-center rounded-full bg-primary/10 text-primary ring-8 ring-primary/5"><Fingerprint className="h-10 w-10" aria-hidden /></span>
             </span>
             <Dialog.Title className="mt-5 text-xl font-semibold">{greeting}, {first}!</Dialog.Title>
-            <Dialog.Description className="mt-1 text-sm text-subtle">You haven't clocked in yet today. Start your attendance to begin your workday.</Dialog.Description>
+            <Dialog.Description className="mt-1 text-sm text-subtle">You're not clocked in right now. Clock in to start recording your attendance.</Dialog.Description>
             <div className="mt-5 w-full rounded-xl border border-border bg-muted/40 px-4 py-3">
               <p className="font-mono text-3xl font-semibold tabular-nums tracking-tight">{clock}</p>
               <p className="mt-0.5 text-xs text-subtle">{date}</p>
