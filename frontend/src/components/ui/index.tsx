@@ -2,7 +2,7 @@
  * Accessible UI primitives (Radix-based where behaviour matters: dialogs,
  * menus, tabs). Kept in one module so the design system stays consistent.
  */
-import { Children, Fragment, forwardRef, isValidElement, ReactElement, ReactNode, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Children, Fragment, forwardRef, isValidElement, ReactElement, ReactNode, CSSProperties, ButtonHTMLAttributes, InputHTMLAttributes, SelectHTMLAttributes, TextareaHTMLAttributes, KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Tabs from '@radix-ui/react-tabs';
 import * as Menu from '@radix-ui/react-dropdown-menu';
@@ -434,7 +434,7 @@ export function Pagination({ page, pages, onPage }: { page: number; pages: numbe
 }
 
 export interface ColumnDef<T> { key: string; header: string; cell?: (row: T) => ReactNode; align?: 'right'; className?: string; sortable?: boolean }
-export function DataTable<T extends Record<string, any> = any>({ columns, rows, loading, onRowClick, sort, onSort, empty }: { columns: ColumnDef<T>[]; rows: T[]; loading?: boolean; onRowClick?: (r: T) => void; sort?: { field: string; dir: 'asc' | 'desc' }; onSort?: (field: string) => void; empty?: ReactNode }) {
+export function DataTable<T extends Record<string, any> = any>({ columns, rows, loading, onRowClick, sort, onSort, empty, rowStyle }: { columns: ColumnDef<T>[]; rows: T[]; loading?: boolean; onRowClick?: (r: T) => void; sort?: { field: string; dir: 'asc' | 'desc' }; onSort?: (field: string) => void; empty?: ReactNode; rowStyle?: (r: T) => CSSProperties | undefined }) {
   return (
     <div className="overflow-x-auto rounded-lg border border-border bg-surface">
       <table className="w-full text-sm">
@@ -449,7 +449,7 @@ export function DataTable<T extends Record<string, any> = any>({ columns, rows, 
           {loading ? Array.from({ length: 6 }).map((_, i) => <tr key={i} className="border-b border-border last:border-0">{columns.map((c) => <td key={c.key} className="px-3 py-2.5"><Skeleton className="h-4 w-full" /></td>)}</tr>)
             : rows.length === 0 ? <tr><td colSpan={columns.length}>{empty ?? <EmptyState title="Nothing here yet" />}</td></tr>
             : rows.map((r, i) => (
-              <tr key={(r.id as string) ?? i} onClick={onRowClick ? () => onRowClick(r) : undefined} onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined} tabIndex={onRowClick ? 0 : undefined} className={cn('border-b border-border transition-colors duration-150 last:border-0', onRowClick && 'cursor-pointer hover:bg-muted/40 focus:bg-muted/40 focus:outline-none')}>
+              <tr key={(r.id as string) ?? i} onClick={onRowClick ? () => onRowClick(r) : undefined} onKeyDown={onRowClick ? (e) => e.key === 'Enter' && onRowClick(r) : undefined} tabIndex={onRowClick ? 0 : undefined} style={rowStyle?.(r)} className={cn('border-b border-border transition-[filter,background-color] duration-150 last:border-0', onRowClick && 'cursor-pointer hover:bg-muted/40 hover:brightness-[0.97] focus:bg-muted/40 focus:outline-none')}>
                 {columns.map((c) => <td key={c.key} className={cn('px-3 py-2.5 align-top', c.align === 'right' && 'text-right tabular', c.className)}>{c.cell ? c.cell(r) : String((r as Record<string, unknown>)[c.key] ?? '—')}</td>)}
               </tr>
             ))}

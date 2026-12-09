@@ -145,6 +145,7 @@ export const RESOURCES: ResourceDef[] = [
       f('code', 'Code', 'text', { required: true, list: true, max: 40, help: 'Short unique code, e.g. HW-TOUR-2026.' }), f('name', 'Campaign name', 'text', { required: true, list: true, max: 190 }),
       f('kind', 'Type', 'select', { options: ['industry', 'trial'], required: true, list: true, filter: true, default: 'industry', help: '“trial” enables the 14-day free trial workspace (applications, agreements & payments, delivery, renewals, closure).' }),
       f('status', 'Status', 'select', { options: ['Draft', 'Active', 'Paused', 'Ended', 'Archived'], list: true, filter: true, default: 'Draft' }),
+      f('color', 'Campaign colour', 'color', { max: 9, help: 'Used to tint the packages offered in this campaign. Leave empty for an automatic colour.' }),
       f('startDate', 'Start date', 'date', { list: true }), f('endDate', 'End date', 'date', { list: true }),
       f('industries', 'Target industries', 'tags', { help: 'Leave empty for all industries.' }), f('services', 'Services offered', 'tags'), f('channels', 'Channels', 'tags'),
       f('objective', 'Objective', 'textarea'), f('offer', 'Offer summary', 'textarea'),

@@ -106,7 +106,17 @@ export function ResourceForm({ def, record, onSaved, onCancel, presets }: { def:
                   : f.type === 'select' ? <Select id={id} {...form.register(f.name)}><option value="">—</option>{f.options!.filter(Boolean).map((o) => <option key={o} value={o}>{titleCase(o)}</option>)}</Select>
                   : f.type === 'textarea' || f.type === 'json' ? <Textarea id={id} rows={f.type === 'json' ? 6 : 3} className={f.type === 'json' ? 'font-mono text-xs' : undefined} {...form.register(f.name)} />
                   : f.type === 'boolean' ? <div className="flex h-9 items-center"><input id={id} type="checkbox" className="h-4 w-4 accent-[rgb(var(--primary))]" {...form.register(f.name)} /></div>
-                  : f.type === 'tags' ? <Controller control={form.control} name={f.name} render={({ field }) => <Input id={id} value={Array.isArray(field.value) ? (field.value as string[]).join(', ') : String(field.value ?? '')} onChange={(e) => field.onChange(e.target.value)} placeholder="Comma-separated" />} />
+                  : f.type === 'color' ? <Controller control={form.control} name={f.name} render={({ field }) => {
+                    const v = String(field.value ?? '');
+                    return (
+                      <div className="flex items-center gap-2">
+                        <input type="color" aria-label={`${f.label} picker`} className="h-9 w-12 shrink-0 cursor-pointer rounded-md border border-border bg-surface p-1" value={/^#[0-9a-f]{6}$/i.test(v) ? v : '#2563eb'} onChange={(e) => field.onChange(e.target.value)} />
+                        <Input id={id} value={v} onChange={(e) => field.onChange(e.target.value)} placeholder="Automatic" maxLength={9} className="font-mono" />
+                        {v && <Button type="button" variant="ghost" size="sm" onClick={() => field.onChange('')}>Clear</Button>}
+                      </div>
+                    );
+                  }} />
+                  : f.type === 'tags' ?<Controller control={form.control} name={f.name} render={({ field }) => <Input id={id} value={Array.isArray(field.value) ? (field.value as string[]).join(', ') : String(field.value ?? '')} onChange={(e) => field.onChange(e.target.value)} placeholder="Comma-separated" />} />
                   : <Input id={id} type={f.type === 'date' ? 'date' : f.type === 'datetime' ? 'datetime-local' : f.type === 'email' ? 'email' : f.type === 'url' ? 'url' : f.type === 'number' || f.type === 'percent' ? 'number' : 'text'} inputMode={f.type === 'money' ? 'decimal' : undefined} step={f.type === 'number' ? 'any' : undefined} {...form.register(f.name)} />}
               </Field>
             </div>

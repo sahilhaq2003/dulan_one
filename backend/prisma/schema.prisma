@@ -2750,6 +2750,7 @@ model SalesCampaign {
   name              String            @db.VarChar(190)
   kind              String            @default("industry") @db.VarChar(20)
   status            String            @default("Draft") @db.VarChar(20)
+  color             String?           @db.VarChar(9)
   startDate         DateTime?         @db.Date
   endDate           DateTime?         @db.Date
   industries        Json?

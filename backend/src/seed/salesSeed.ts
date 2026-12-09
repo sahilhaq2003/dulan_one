@@ -7,6 +7,33 @@
 import { GRANT_UPGRADES, ROLE_RESETS, DEFAULT_CONTENT_TYPES } from '@dulan/domain';
 import { prisma, logger } from '../lib/core.js';
 import { PACKAGES, TEMPLATES, TRAINING_PROGRAM, TRAINING_MODULES, ADD_ONS } from './salesContent.js';
+import { HARDWARE_PACKAGES } from './hardwarePackages.js';
+
+/**
+ * Hardware social media, business system and website packages, linked to the Hardware campaign.
+ * Runs once (setting flag) so packages management later deletes are not re-created on deploy.
+ */
+async function seedHardwarePackages(): Promise<void> {
+  const key = 'seed.hardware_packages.v1';
+  if (await prisma.setting.findUnique({ where: { key } })) return;
+  const industry = await prisma.industry.findUnique({ where: { name: 'Hardware' } });
+  const typeIds = new Set(DEFAULT_CONTENT_TYPES.map((c) => c.key));
+  const campaign = (await prisma.salesCampaign.findUnique({ where: { code: 'HW-TOUR-2026' } }))
+    ?? (await prisma.salesCampaign.findFirst({ where: { name: { contains: 'Hardware' }, status: { not: 'Archived' } }, orderBy: { createdAt: 'asc' } }));
+  let position = campaign ? ((await prisma.campaignPackage.aggregate({ where: { campaignId: campaign.id }, _max: { position: true } }))._max.position ?? -1) + 1 : 0;
+  let created = 0;
+  for (const p of HARDWARE_PACKAGES) {
+    const { deliverables, ...data } = p;
+    const row = (await prisma.servicePackage.findUnique({ where: { code: p.code } })) ?? (created++, await prisma.servicePackage.create({
+      data: { ...data, kind: 'standard', industryId: industry?.id ?? null, priceVersion: '2026-12-01', status: 'Published', deliverables: deliverables?.filter((d) => typeIds.has(d.contentTypeKey)) },
+    }));
+    if (campaign && !(await prisma.campaignPackage.findUnique({ where: { campaignId_packageId: { campaignId: campaign.id, packageId: row.id } } }))) {
+      await prisma.campaignPackage.create({ data: { campaignId: campaign.id, packageId: row.id, position: position++ } });
+    }
+  }
+  await prisma.setting.create({ data: { key, value: new Date().toISOString() } });
+  logger.info({ created, campaign: campaign?.code ?? null }, 'Hardware packages seeded');
+}
 
 /** Tops up existing roles with permissions introduced after go-live (once per upgrade id). */
 async function applyGrantUpgrades(): Promise<void> {
@@ -96,6 +123,8 @@ export async function seedSales(): Promise<void> {
     let position = 0;
     for (const [group, list] of Object.entries(groups)) for (const p of list ?? []) await prisma.campaignPackage.create({ data: { campaignId: created.id, packageId: packageIds[p.code]!, offerGroup: group, position: position++ } });
   }
+
+  await seedHardwarePackages();
 
   // Sales training programme.
   if (!(await prisma.trainingProgram.findUnique({ where: { seedKey: TRAINING_PROGRAM.seedKey } }))) {

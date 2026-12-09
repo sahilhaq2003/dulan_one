@@ -2102,6 +2102,7 @@ CREATE TABLE `sales_campaigns` (
   `name` VARCHAR(190) NOT NULL,
   `kind` VARCHAR(20) NOT NULL DEFAULT 'industry',
   `status` VARCHAR(20) NOT NULL DEFAULT 'Draft',
+  `color` VARCHAR(9) NULL,
   `startDate` DATE NULL,
   `endDate` DATE NULL,
   `industries` JSON NULL,
