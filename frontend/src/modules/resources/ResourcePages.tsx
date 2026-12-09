@@ -3,7 +3,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, Download, Archive, Paperclip, Trash2, RotateCcw, FileDown } from 'lucide-react';
+import { Plus, Download, Archive, Paperclip, Trash2, RotateCcw, FileDown, Eye } from 'lucide-react';
 import { RESOURCE_MAP, ResourceDef, FieldDef } from '@dulan/domain';
 import { get, del, post, download, Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -12,6 +12,7 @@ import { money, fmtDate, fmtDateTime, titleCase } from '@/lib/utils';
 import { ResourceForm } from './ResourceForm';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
 import { PackageCampaigns } from './PackageCampaigns';
+import { FilePreview, PreviewTarget } from '@/modules/shared/FilePreview';
 import { campaignColor, tint } from '@/lib/campaignColor';
 import { CUSTOM_CREATE } from './customCreate';
 
@@ -157,10 +158,15 @@ function RecordPanel({ def, record, onChanged }: { def: ResourceDef; record: Rec
 /** Generates the client-ready package brochure PDF from the package's saved details. */
 function PackagePdfButton({ id }: { id: number }) {
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
   return (
+    <span className="flex gap-1.5">
+    <FilePreview target={preview} onClose={() => setPreview(null)} />
+    <Button size="sm" variant="outline" onClick={() => setPreview({ title: 'Package PDF', path: `/packages/${id}/pdf`, mime: 'application/pdf' })}><Eye className="h-4 w-4" aria-hidden />Preview</Button>
     <Button size="sm" loading={busy} onClick={async () => { setBusy(true); try { await download(`/packages/${id}/pdf`); } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); } }}>
-      {!busy && <FileDown className="h-4 w-4" aria-hidden />}Download package PDF
+      {!busy && <FileDown className="h-4 w-4" aria-hidden />}Download PDF
     </Button>
+    </span>
   );
 }
 

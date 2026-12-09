@@ -10,16 +10,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCopy, Clock, ExternalLink, GraduationCap, MessageCircle, Phone, PhoneCall, Plus, Rocket, Search, Send, Settings2, Target, Trophy, UserCog, Users2, XCircle,
-  Pencil,
+  Pencil, Eye, Download, Paperclip,
 } from 'lucide-react';
 import { RESOURCE_MAP, LEAD_CAMPAIGN_STATUSES, CLOSED_LEAD_STATUSES } from '@dulan/domain';
-import { get, post, put, ApiError } from '@/lib/api';
+import { get, post, put, download, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Kpi, Modal, PageHeader, Select, Sheet, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
 import { RecordDeleteButtons } from '@/modules/resources/ResourcePages';
 import { cn, money, fmtDate, fmtDateTime, toLocalInput, fromLocalInput, today, addDays } from '@/lib/utils';
 import { campaignColor, tint } from '@/lib/campaignColor';
+import { FilePreview, PreviewTarget } from '@/modules/shared/FilePreview';
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -558,7 +559,7 @@ function ResourcesTab({ campaign }: { campaign: any }) {
       {d.training && <Link to="/training" className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm hover:bg-primary/10"><GraduationCap className="h-5 w-5 text-primary" /><span className="flex-1"><b>Sales training & scripts</b><span className="block text-xs text-subtle">{d.training.title} — call scripts, objection handling and the trial rules.</span></span><ArrowRight className="h-4 w-4 text-primary" /></Link>}
       {groupA.length > 0 && <PackageGroup title="Package A — full social media management" note="Standard continuation offer. Four-week cycle; Facebook, Instagram, TikTok and ongoing ad management included; client-funded ad spend is separate. Starter is recommended. Present at the information/call stage, Day 7 and Day 12." packages={groupA} />}
       {groupB.length > 0 && <PackageGroup title="Package B — budget-friendly content (fallback)" note="Only after the one-week decision period, for non-converted trial clients — never as an automatic discount. Does NOT include account management, publishing, ad management or reporting unless approved in writing. Always say “Package B” when quoting." packages={groupB} warn />}
-      {other.length > 0 && <PackageGroup title="Other packages" packages={other} />}
+      {Object.entries(other.reduce((acc: Record<string, any[]>, p: any) => { (acc[p.serviceCategory || 'Other packages'] ??= []).push(p); return acc; }, {})).map(([cat, list]) => <PackageGroup key={cat} title={cat} packages={list as any[]} />)}
       {!d.packages.length && <Card><p className="text-sm text-subtle">No packages are linked to this campaign yet. A campaign manager can link them under Settings.</p></Card>}
       <Card title="Approved message templates" description="Copy into WhatsApp or email, attach the approved PDFs, then log the send on the lead or trial.">
         <div className="grid gap-3 lg:grid-cols-2">{d.templates.map((t: any) => {
@@ -576,16 +577,50 @@ function ResourcesTab({ campaign }: { campaign: any }) {
     </div>
   );
 }
+const CYCLE_LABEL: Record<string, string> = { 'one-time': 'one-time', weekly: 'per week', monthly: 'per four-week cycle', quarterly: 'per quarter', yearly: 'per year' };
+
+/** Package PDF and uploaded documents, each with an in-app preview and a download. */
+function PackageFiles({ p, onPreview }: { p: any; onPreview: (t: PreviewTarget) => void }) {
+  const docs = useQuery({ queryKey: ['files', 'package', p.id], queryFn: () => get<{ data: { id: number; filename: string; mime: string; sizeBytes: number }[] }>('/files', { entityType: 'package', entityId: p.id }), staleTime: 60_000 });
+  const pdfTitle = `${p.name}${p.code ? ` (${p.code})` : ''} — package PDF`;
+  return (
+    <div className="mt-3 space-y-2 border-t border-border pt-3">
+      <div className="flex gap-1.5">
+        <Button size="sm" variant="outline" className="flex-1" onClick={() => onPreview({ title: pdfTitle, path: `/packages/${p.id}/pdf`, mime: 'application/pdf' })}><Eye className="h-4 w-4" />Preview PDF</Button>
+        <Button size="sm" className="flex-1" onClick={() => download(`/packages/${p.id}/pdf`).catch((e) => toast.error((e as Error).message))}><Download className="h-4 w-4" />Download PDF</Button>
+      </div>
+      {docs.data && docs.data.data.length > 0 && (
+        <div>
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-subtle">Documents</p>
+          <ul className="space-y-1">{docs.data.data.map((f) => (
+            <li key={f.id} className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs">
+              <Paperclip className="h-3.5 w-3.5 shrink-0 text-subtle" aria-hidden />
+              <button type="button" className="min-w-0 flex-1 truncate text-left hover:text-primary hover:underline" title={`Preview ${f.filename}`} onClick={() => onPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}>{f.filename}</button>
+              <button type="button" className="rounded p-1 text-subtle hover:bg-muted hover:text-fg" aria-label={`Preview ${f.filename}`} onClick={() => onPreview({ title: f.filename, path: `/files/${f.id}/download`, query: { inline: 1 }, mime: f.mime })}><Eye className="h-3.5 w-3.5" /></button>
+              <button type="button" className="rounded p-1 text-subtle hover:bg-muted hover:text-fg" aria-label={`Download ${f.filename}`} onClick={() => download(`/files/${f.id}/download`).catch((e) => toast.error((e as Error).message))}><Download className="h-3.5 w-3.5" /></button>
+            </li>
+          ))}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PackageGroup({ title, note, packages, warn }: { title: string; note?: string; packages: any[]; warn?: boolean }) {
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
   return (
     <Card title={title} description={note} className={cn(warn && 'border-warning/40')}>
+      <FilePreview target={preview} onClose={() => setPreview(null)} />
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{packages.map((p) => (
         <div key={p.id} className={cn('flex flex-col rounded-lg border border-border p-3', /recommended/i.test(p.name) && 'border-primary ring-1 ring-primary/30')}>
           <p className="text-sm font-semibold">{p.name}</p>
-          <p className="mt-1 text-xl font-semibold tabular">{money(p.price)}</p>
-          <p className="text-[11px] text-subtle">{warn ? 'per month' : 'per four-week cycle'}{p.priceVersion ? ` · price list ${p.priceVersion}` : ''}</p>
+          {p.code && <p className="text-[11px] text-subtle">{p.code}</p>}
+          <p className="mt-1 text-xl font-semibold tabular">{p.priceType === 'From' ? <span className="mr-1 text-xs font-medium text-subtle">From</span> : null}{money(p.price)}</p>
+          <p className="text-[11px] text-subtle">{warn ? 'per month' : CYCLE_LABEL[p.billingCycle] ?? 'per four-week cycle'}{p.priceVersion ? ` · price list ${p.priceVersion}` : ''}</p>
+          {p.promoLabel && <p className="mt-0.5 text-[11px] font-semibold text-success">{p.promoLabel}</p>}
           <ul className="mt-2 flex-1 space-y-1 text-xs">{String(p.features ?? '').split('\n').filter(Boolean).slice(0, 8).map((f: string) => <li key={f} className="flex gap-1.5"><CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0 text-success" />{f}</li>)}</ul>
-          {p.exclusions && <p className="mt-2 text-[11px] text-subtle">Not included: {p.exclusions}</p>}
+          {p.exclusions && <p className="mt-2 line-clamp-3 text-[11px] text-subtle" title={p.exclusions}>Not included: {p.exclusions}</p>}
+          <PackageFiles p={p} onPreview={setPreview} />
         </div>
       ))}</div>
     </Card>
