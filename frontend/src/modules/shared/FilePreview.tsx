@@ -5,6 +5,18 @@ import { Download, X, FileText, ExternalLink, Loader2 } from 'lucide-react';
 import { api, download } from '@/lib/api';
 import { Button } from '@/components/ui';
 
+const EXT_MIME: Record<string, string> = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+};
+const isGeneric = (m?: string) => !m || m === 'application/octet-stream' || m === 'binary/octet-stream';
+function sniffMime(blobType: string, known?: string, name?: string): string {
+  if (!isGeneric(blobType)) return blobType;
+  if (!isGeneric(known)) return known!;
+  const ext = (name?.split('.').pop() ?? '').toLowerCase();
+  return EXT_MIME[ext] ?? blobType ?? '';
+}
+
 export interface PreviewTarget { title: string; path: string; query?: Record<string, unknown>; mime?: string }
 
 /**
@@ -22,10 +34,14 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
     (async () => {
       try {
         const res = await api<Response>(target.path, { query: target.query, raw: true });
-        const blob = await res.blob();
+        const raw = await res.blob();
         if (revoked) return;
+        // Servers sometimes send a generic type (application/octet-stream); fall back to
+        // the known mime or the file extension so PDFs and images still render inline.
+        const type = sniffMime(raw.type, target.mime, target.title);
+        const blob = type && type !== raw.type ? new Blob([raw], { type }) : raw;
         made = URL.createObjectURL(blob);
-        setMime(blob.type || target.mime || '');
+        setMime(type);
         setUrl(made);
       } catch (e) { if (!revoked) setError((e as Error).message); }
     })();
