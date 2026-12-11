@@ -20,6 +20,7 @@ import { timeRouter } from './modules/time/router.js';
 import { socialRouter } from './modules/social/router.js';
 import { financeRouter } from './modules/finance/router.js';
 import { crmRouter } from './modules/crm/router.js';
+import { clientServicesRouter } from './modules/crm/serviceCycles.js';
 import { dashboardRouter } from './modules/dashboard/router.js';
 import { reportsRouter } from './modules/reports/router.js';
 import { commsRouter } from './modules/comms/router.js';
@@ -77,7 +78,7 @@ export function createApp() {
   app.use('/api', resourcesRouter);
   app.use('/api/approvals', approvalsRouter);
   app.use('/api/files', filesRouter);
-  app.use('/api', projectsRouter, timeRouter, socialRouter, financeRouter, crmRouter, campaignsRouter, trainingRouter, researchRouter, pipelineRouter, dashboardRouter, reportsRouter, commsRouter, adminRouter, portalRouter);
+  app.use('/api', projectsRouter, timeRouter, socialRouter, financeRouter, crmRouter, clientServicesRouter, campaignsRouter, trainingRouter, researchRouter, pipelineRouter, dashboardRouter, reportsRouter, commsRouter, adminRouter, portalRouter);
 
   /** Connect a social account token (encrypted at rest, never returned). */
   app.put('/api/social/accounts/:id/token', requirePermission('admin.integrations'), route(async (req, res) => {

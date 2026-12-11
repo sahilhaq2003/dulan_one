@@ -15,6 +15,7 @@ import { AuthUser, currentUser, can, assertCan, staffOnly, requirePermission } f
 import { postJournal, reverseJournal, accountMap, configuredAccounts, financeLock } from './ledger.js';
 import { createApproval, registerApprovalEffects } from '../approvals/service.js';
 import { renderInvoicePdf } from './pdf.js';
+import { onInvoicePayment } from '../crm/serviceCycles.js';
 
 export const financeRouter = Router();
 financeRouter.use('/finance', staffOnly);
@@ -166,6 +167,8 @@ export async function recordReceipt(tx: Tx, u: AuthUser, invoiceId: number, b: {
   const receipt = await tx.receipt.create({ data: { invoiceId: inv.id, journalId: j.id, amount: toDec(b.amount), receivedDate: dateOnly(b.date), method: b.method, reference: b.reference, bankAccountCode: b.bankAccount, submissionId: b.submissionId ?? null } });
   const paid = dec(inv.total) - balance + b.amount;
   await tx.invoice.update({ where: { id: inv.id }, data: { status: invoiceStatus(dec(inv.total), paid, false) } });
+  // A payment against a service cycle's invoice satisfies its payment condition (pending project starts).
+  await onInvoicePayment(tx, inv.id, u.id);
   return receipt;
 }
 

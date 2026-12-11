@@ -1082,6 +1082,14 @@ CREATE TABLE `client_subscriptions` (
   `autoRenew` BOOLEAN NOT NULL DEFAULT false,
   `replacesId` INTEGER NULL,
   `amendments` JSON NULL,
+  `cycleNo` INTEGER NOT NULL DEFAULT 1,
+  `requiresAgreement` BOOLEAN NOT NULL DEFAULT false,
+  `agreementAcceptedAt` DATETIME(3) NULL,
+  `requiresPayment` BOOLEAN NOT NULL DEFAULT false,
+  `paymentConfirmedAt` DATETIME(3) NULL,
+  `adBudget` DECIMAL(18, 2) NULL,
+  `notes` TEXT NULL,
+  `createdById` INTEGER NULL,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updatedAt` DATETIME(3) NOT NULL,
   PRIMARY KEY (`id`),
@@ -1874,12 +1882,31 @@ CREATE TABLE `billing_schedules` (
   `title` VARCHAR(190) NOT NULL,
   `clientId` INTEGER NOT NULL,
   `projectId` INTEGER NULL,
+  `subscriptionId` INTEGER NULL,
   `basis` DECIMAL(18, 2) NOT NULL,
   `currency` CHAR(3) NOT NULL DEFAULT 'LKR',
   `reason` TEXT NULL,
   `status` VARCHAR(20) NOT NULL DEFAULT 'Approved',
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  PRIMARY KEY (`id`)
+  PRIMARY KEY (`id`),
+  INDEX `billing_schedules_subscriptionId_idx`(`subscriptionId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `ad_budget_entries` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `clientId` INTEGER NOT NULL,
+  `subscriptionId` INTEGER NULL,
+  `kind` VARCHAR(12) NOT NULL,
+  `amount` DECIMAL(18, 2) NOT NULL,
+  `charged` DECIMAL(18, 2) NULL,
+  `platform` VARCHAR(30) NULL,
+  `description` VARCHAR(255) NULL,
+  `date` DATE NOT NULL,
+  `createdById` INTEGER NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  INDEX `ad_budget_entries_clientId_date_idx`(`clientId`, `date`),
+  INDEX `ad_budget_entries_subscriptionId_idx`(`subscriptionId`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE `billing_schedule_items` (
@@ -2547,6 +2574,9 @@ ALTER TABLE `receipts` ADD CONSTRAINT `receipts_invoiceId_fkey` FOREIGN KEY (`in
 ALTER TABLE `payment_submissions` ADD CONSTRAINT `payment_submissions_invoiceId_fkey` FOREIGN KEY (`invoiceId`) REFERENCES `invoices`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `billing_schedules` ADD CONSTRAINT `billing_schedules_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `billing_schedules` ADD CONSTRAINT `billing_schedules_projectId_fkey` FOREIGN KEY (`projectId`) REFERENCES `projects`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `billing_schedules` ADD CONSTRAINT `billing_schedules_subscriptionId_fkey` FOREIGN KEY (`subscriptionId`) REFERENCES `client_subscriptions`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
+ALTER TABLE `ad_budget_entries` ADD CONSTRAINT `ad_budget_entries_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE `ad_budget_entries` ADD CONSTRAINT `ad_budget_entries_subscriptionId_fkey` FOREIGN KEY (`subscriptionId`) REFERENCES `client_subscriptions`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `billing_schedule_items` ADD CONSTRAINT `billing_schedule_items_scheduleId_fkey` FOREIGN KEY (`scheduleId`) REFERENCES `billing_schedules`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `expenses` ADD CONSTRAINT `expenses_accountId_fkey` FOREIGN KEY (`accountId`) REFERENCES `accounts`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `expenses` ADD CONSTRAINT `expenses_supplierId_fkey` FOREIGN KEY (`supplierId`) REFERENCES `suppliers`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;

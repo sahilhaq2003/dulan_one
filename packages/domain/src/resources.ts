@@ -63,7 +63,7 @@ export interface ResourceDef {
 const PRIORITY = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 const EMPLOYMENT = ['FULL_TIME', 'PART_TIME', 'INTERN', 'CONTRACT', 'FREELANCE'] as const;
 const PROJECT_TYPES = ['website', 'software', 'business_system', 'social_media', 'digital_marketing', 'automation', 'internal', 'custom'] as const;
-const PROJECT_STATUS = ['Planning', 'In progress', 'On hold', 'Completed', 'Cancelled', 'Closed'] as const;
+const PROJECT_STATUS = ['Pending', 'Planning', 'In progress', 'On hold', 'Completed', 'Cancelled', 'Closed'] as const;
 const TASK_STATUS = ['To do', 'In progress', 'In review', 'Blocked', 'Done'] as const;
 
 const f = (name: string, label: string, type: FieldType, extra: Partial<FieldDef> = {}): FieldDef => ({ name, label, type, ...extra });

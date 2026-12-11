@@ -17,6 +17,7 @@ import { AuthUser, currentUser, can } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { canAccessTrial } from '../campaigns/service.js';
 import { canAccessResearchFile } from '../research/router.js';
+import { canAccessSubscriptionFile } from '../crm/serviceCycles.js';
 
 // ------------------------------------------------------------------ storage driver
 export interface Storage { put(key: string, data: Buffer, mime: string): Promise<void>; get(key: string): Promise<Buffer>; }
@@ -72,6 +73,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'user_avatar') return u.kind !== 'CLIENT' || entityId === u.id;
   if (entityType === 'folder' || entityType === 'orphan') return can(u, write ? 'documents.manage' : 'documents.view');
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
+  // Service cycle agreements (client profile → Services).
+  if (entityType === 'subscription') return !!entityId && canAccessSubscriptionFile(u, entityId, write);
   // 14-day trial: signed agreement, payment proof, reports and closure evidence.
   if (entityType === 'trial') return !!entityId && canAccessTrial(u, entityId, write);
   // Lead research attachments and email evidence (screenshots, .eml, PDFs).

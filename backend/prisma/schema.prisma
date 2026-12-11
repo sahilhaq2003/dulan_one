@@ -973,6 +973,7 @@ model Client {
   journalLines     JournalLine[]
   expenses         Expense[]
   billingSchedules BillingSchedule[]
+  adBudgetEntries  AdBudgetEntry[]
   chatThreads      ChatThread[]
   deals            SalesDeal[]
   trials           TrialEnrollment[]
@@ -1480,24 +1481,35 @@ model ServicePackageItem {
 }
 
 model ClientSubscription {
-  id           Int            @id @default(autoincrement())
-  clientId     Int
-  packageId    Int
-  status       String         @default("Active") @db.VarChar(20)
-  billingCycle String         @default("monthly") @db.VarChar(20)
-  price        Decimal        @db.Decimal(18, 2)
-  startDate    DateTime       @db.Date
-  endDate      DateTime?      @db.Date
-  renewalDate  DateTime?      @db.Date
-  autoRenew    Boolean        @default(false)
-  replacesId   Int?
-  amendments   Json?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
-  client       Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  package      ServicePackage @relation(fields: [packageId], references: [id])
-  projects     Project[]
-  invoices     Invoice[]
+  id                  Int               @id @default(autoincrement())
+  clientId            Int
+  packageId           Int
+  status              String            @default("Active") @db.VarChar(20)
+  billingCycle        String            @default("monthly") @db.VarChar(20)
+  price               Decimal           @db.Decimal(18, 2)
+  startDate           DateTime          @db.Date
+  endDate             DateTime?         @db.Date
+  renewalDate         DateTime?         @db.Date
+  autoRenew           Boolean           @default(false)
+  replacesId          Int?
+  amendments          Json?
+  // Service cycle: renewals create a new row with cycleNo + 1 and replacesId → previous cycle.
+  cycleNo             Int               @default(1)
+  requiresAgreement   Boolean           @default(false)
+  agreementAcceptedAt DateTime?
+  requiresPayment     Boolean           @default(false)
+  paymentConfirmedAt  DateTime?
+  adBudget            Decimal?          @db.Decimal(18, 2)
+  notes               String?           @db.Text
+  createdById         Int?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  client              Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  package             ServicePackage    @relation(fields: [packageId], references: [id])
+  projects            Project[]
+  invoices            Invoice[]
+  billingSchedules    BillingSchedule[]
+  adBudgetEntries     AdBudgetEntry[]
 
   @@index([clientId])
   @@index([renewalDate])
@@ -2478,20 +2490,46 @@ model PaymentSubmission {
 }
 
 model BillingSchedule {
-  id        Int                   @id @default(autoincrement())
-  title     String                @db.VarChar(190)
-  clientId  Int
-  projectId Int?
-  basis     Decimal               @db.Decimal(18, 2)
-  currency  String                @default("LKR") @db.Char(3)
-  reason    String?               @db.Text
-  status    String                @default("Approved") @db.VarChar(20)
-  createdAt DateTime              @default(now())
-  client    Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  project   Project?              @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  items     BillingScheduleItem[]
+  id             Int                   @id @default(autoincrement())
+  title          String                @db.VarChar(190)
+  clientId       Int
+  projectId      Int?
+  subscriptionId Int?
+  basis          Decimal               @db.Decimal(18, 2)
+  currency       String                @default("LKR") @db.Char(3)
+  reason         String?               @db.Text
+  status         String                @default("Approved") @db.VarChar(20)
+  createdAt      DateTime              @default(now())
+  client         Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  project        Project?              @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  subscription   ClientSubscription?   @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  items          BillingScheduleItem[]
 
+  @@index([subscriptionId])
   @@map("billing_schedules")
+}
+
+/**
+ * Client ad budget ledger: money the client funds (topup), ad spend used, and what was charged.
+ */
+model AdBudgetEntry {
+  id             Int                 @id @default(autoincrement())
+  clientId       Int
+  subscriptionId Int?
+  kind           String              @db.VarChar(12)
+  amount         Decimal             @db.Decimal(18, 2)
+  charged        Decimal?            @db.Decimal(18, 2)
+  platform       String?             @db.VarChar(30)
+  description    String?             @db.VarChar(255)
+  date           DateTime            @db.Date
+  createdById    Int?
+  createdAt      DateTime            @default(now())
+  client         Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  subscription   ClientSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, date])
+  @@index([subscriptionId])
+  @@map("ad_budget_entries")
 }
 
 model BillingScheduleItem {
