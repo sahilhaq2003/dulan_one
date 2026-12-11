@@ -144,6 +144,17 @@ export function WorkloadPage() {
   );
 }
 
+/**
+ * Minutes worked on an attendance record: clock-in to clock-out (or now, while
+ * still clocked in) minus breaks. Closed records use the stored break total;
+ * open ones add up the breaks so far, including one that is still running.
+ */
+export function workedMinutes(r: { clockInAt: string; clockOutAt?: string | null; breakMinutes?: number; breaks?: { startedAt: string; endedAt?: string | null }[] }, now = Date.now()): number {
+  const end = r.clockOutAt ? new Date(r.clockOutAt).getTime() : now;
+  const breakMs = r.clockOutAt ? (r.breakMinutes ?? 0) * 60_000 : (r.breaks ?? []).reduce((n, b) => n + Math.max(0, (b.endedAt ? new Date(b.endedAt).getTime() : now) - new Date(b.startedAt).getTime()), 0);
+  return Math.max(0, Math.floor((end - new Date(r.clockInAt).getTime() - breakMs) / 60_000));
+}
+
 export function AttendancePage() {
   const { can } = useAuth();
   const qc = useQueryClient();
@@ -152,13 +163,20 @@ export function AttendancePage() {
   const list = useQuery({ queryKey: ['attendance', range], queryFn: () => get<{ data: any[] }>('/time/attendance', range) });
   const a = todayQ.data?.data;
   const openBreak = a?.breaks?.find((b: any) => !b.endedAt);
+  const rows = list.data?.data ?? [];
+  const totals = Object.values(rows.reduce<Record<number, { id: number; name: string; minutes: number; days: Set<string> }>>((m, r) => {
+    const t = (m[r.user.id] ??= { id: r.user.id, name: r.user.name, minutes: 0, days: new Set() });
+    t.minutes += workedMinutes(r); t.days.add(String(r.workDate).slice(0, 10));
+    return m;
+  }, {})).sort((x, y) => y.minutes - x.minutes);
+  const allMinutes = totals.reduce((n, t) => n + t.minutes, 0);
   const act = async (x: string) => { try { await post(`/time/attendance/${x}`); qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['attendance'] }); qc.invalidateQueries({ queryKey: ['me-dashboard'] }); } catch (e) { toast.error((e as Error).message); } };
   return (
     <div className="space-y-4">
       <PageHeader title="Attendance" description={can('attendance.manage') ? 'All employees (last 30 days)' : 'Your attendance (last 30 days)'} />
       <Card>
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm">{!a ? 'Not clocked in today.' : a.clockOutAt ? `${a.autoClockedOut ? 'Automatically clocked out' : 'Clocked out'} at ${fmtDateTime(a.clockOutAt)}.` : `Clocked in at ${fmtDateTime(a.clockInAt)}${openBreak ? ' · on a break' : ''}.`}</p>
+          <p className="text-sm">{a && <span className="mr-2 font-semibold">Worked today: {hours(workedMinutes(a))}</span>}{!a ? 'Not clocked in today.' : a.clockOutAt ? `${a.autoClockedOut ? 'Automatically clocked out' : 'Clocked out'} at ${fmtDateTime(a.clockOutAt)}.` : `Clocked in at ${fmtDateTime(a.clockInAt)}${openBreak ? ' · on a break' : ''}.`}</p>
           <div className="ml-auto flex gap-2">
             {(!a || a.clockOutAt) && <Button onClick={() => act('clock-in')}><LogIn className="h-4 w-4" />Clock in</Button>}
             {a && !a.clockOutAt && (openBreak ? <Button variant="outline" onClick={() => act('break-end')}><Coffee className="h-4 w-4" />End break</Button> : <Button variant="outline" onClick={() => act('break-start')}><Coffee className="h-4 w-4" />Start break</Button>)}
@@ -166,7 +184,17 @@ export function AttendancePage() {
           </div>
         </div>
       </Card>
-      <DataTable loading={list.isLoading} rows={list.data?.data ?? []} columns={[{ key: 'user', header: 'Employee', cell: (r) => r.user.name }, { key: 'workDate', header: 'Date', cell: (r) => fmtDate(r.workDate) }, { key: 'clockInAt', header: 'In', cell: (r) => fmtDateTime(r.clockInAt) }, { key: 'clockOutAt', header: 'Out', cell: (r) => r.clockOutAt ? <span>{fmtDateTime(r.clockOutAt)}{r.autoClockedOut && <Badge tone="warning" className="ml-1">Auto</Badge>}</span> : '—' }, { key: 'breakMinutes', header: 'Breaks', align: 'right', cell: (r) => `${r.breakMinutes} min` }, { key: 'source', header: 'Source', cell: (r) => <Badge>{r.source}</Badge> }]} />
+      {totals.length > 0 && (totals.length === 1 ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Kpi label="Worked (30 days)" value={hours(totals[0].minutes)} hint={`${totals[0].days.size} day(s) attended`} />
+          <Kpi label="Average per day" value={hours(Math.floor(totals[0].minutes / Math.max(1, totals[0].days.size)))} hint="Excluding breaks" />
+        </div>
+      ) : (
+        <Card title="Worked hours by employee" description={`Last 30 days, excluding breaks · ${hours(allMinutes)} in total`}>
+          <DataTable rows={totals} columns={[{ key: 'name', header: 'Employee', cell: (t) => t.name }, { key: 'days', header: 'Days attended', align: 'right', cell: (t) => t.days.size }, { key: 'minutes', header: 'Worked hours', align: 'right', cell: (t) => <span className="font-medium tabular">{hours(t.minutes)}</span> }, { key: 'avg', header: 'Average per day', align: 'right', cell: (t) => hours(Math.floor(t.minutes / Math.max(1, t.days.size))) }]} />
+        </Card>
+      ))}
+      <DataTable loading={list.isLoading} rows={rows} columns={[{ key: 'user', header: 'Employee', cell: (r) => r.user.name }, { key: 'workDate', header: 'Date', cell: (r) => fmtDate(r.workDate) }, { key: 'clockInAt', header: 'In', cell: (r) => fmtDateTime(r.clockInAt) }, { key: 'clockOutAt', header: 'Out', cell: (r) => r.clockOutAt ? <span>{fmtDateTime(r.clockOutAt)}{r.autoClockedOut && <Badge tone="warning" className="ml-1">Auto</Badge>}</span> : '—' }, { key: 'breakMinutes', header: 'Breaks', align: 'right', cell: (r) => `${r.clockOutAt ? r.breakMinutes : Math.floor((r.breaks ?? []).reduce((n: number, b: any) => n + ((b.endedAt ? new Date(b.endedAt).getTime() : Date.now()) - new Date(b.startedAt).getTime()), 0) / 60_000)} min` }, { key: 'worked', header: 'Worked', align: 'right', cell: (r) => <span className="font-medium tabular">{hours(workedMinutes(r))}{!r.clockOutAt && <Badge tone="info" className="ml-1">so far</Badge>}</span> }, { key: 'source', header: 'Source', cell: (r) => <Badge>{r.source}</Badge> }]} />
     </div>
   );
 }
