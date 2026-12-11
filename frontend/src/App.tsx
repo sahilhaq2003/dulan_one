@@ -28,6 +28,7 @@ const camp = () => import('@/pages/campaigns');
 const trial = () => import('@/pages/trial');
 const train = () => import('@/pages/training');
 const research = () => import('@/pages/research');
+const researchDocs = () => import('@/pages/researchDocuments');
 const leadProfile = () => import('@/pages/leadProfile');
 const leadDash = () => import('@/pages/leadDashboards');
 const activityLog = () => import('@/pages/activityLog');
@@ -43,7 +44,7 @@ const P = {
   Documents: L(comp, 'DocumentsPage'), Chat: L(comp, 'ChatPage'), Reports: L(comp, 'ReportsCentre'),
   Users: L(adm, 'UsersAdmin'), Roles: L(adm, 'RolesAdmin'), Workflows: L(adm, 'WorkflowsAdmin'), Integrations: L(adm, 'IntegrationsAdmin'), Audit: L(activityLog, 'ActivityLogPage'), RecycleBin: L(activityLog, 'RecycleBinPage'), Settings: L(adm, 'SettingsAdmin'),
   Portal: L(portal, 'PortalOverview'), PortalContent: L(portal, 'PortalContent'),
-  Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'), LeadProfile: L(leadProfile, 'LeadProfile'), LeadManagement: L(leadDash, 'LeadManagementDashboard'), MyLeads: L(leadDash, 'MyLeadsDashboard'), Research: L(research, 'ResearchHome'), ResearchForm: L(research, 'ResearchForm'),
+  Campaigns: L(camp, 'CampaignsPage'), Campaign: L(camp, 'CampaignWorkspace'), Trial: L(trial, 'TrialDetail'), Training: L(train, 'TrainingHome'), TrainingEnrollment: L(train, 'TrainingEnrollmentPage'), LeadProfile: L(leadProfile, 'LeadProfile'), LeadManagement: L(leadDash, 'LeadManagementDashboard'), MyLeads: L(leadDash, 'MyLeadsDashboard'), Research: L(research, 'ResearchHome'), ResearchDocuments: L(researchDocs, 'ResearchDocumentsPage'), ResearchForm: L(research, 'ResearchForm'),
   ResourceList: L(res, 'ResourceListPage'), ResourceDetail: L(res, 'ResourceDetailPage'), Account: L(auth, 'AccountPage'),
 };
 
@@ -88,6 +89,7 @@ export default function App() {
                 <Route path="campaigns/:id" element={S(<P.Campaign />, 'campaigns.view')} />
                 <Route path="trials/:id" element={S(<P.Trial />, 'campaigns.view')} />
                 <Route path="research" element={S(<P.Research />)} />
+                <Route path="research/documents" element={S(<P.ResearchDocuments />)} />
                 <Route path="research/:id" element={S(<P.ResearchForm />)} />
                 <Route path="training" element={S(<P.Training />)} />
                 <Route path="training/:id" element={S(<P.TrainingEnrollment />)} />

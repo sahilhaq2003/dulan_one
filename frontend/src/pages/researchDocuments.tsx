@@ -3,13 +3,13 @@
  * research dashboard; super admins see every uploaded document.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { FileStack, Pencil, Search, Trash2, Upload } from 'lucide-react';
+import { ArrowRight, FileStack, Pencil, Search, Trash2, Upload } from 'lucide-react';
 import { api, get, post, put, del, download } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { Badge, Button, Card, Confirm, EmptyState, ErrorState, Field, Input, Modal, Select, Skeleton, Textarea } from '@/components/ui';
+import { Badge, Button, Card, Confirm, EmptyState, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, Textarea } from '@/components/ui';
 import { DocumentTile, fileSize } from '@/modules/shared/DocumentTile';
 import { FilePreview, PreviewTarget } from '@/modules/shared/FilePreview';
 import { FilesPanel } from '@/modules/shared/FilesPanel';
@@ -21,44 +21,62 @@ interface ResearchDoc { id: number; title: string; category: string | null; note
 interface DocList { data: ResearchDoc[]; total: number; unseen: number; canUpload: boolean; isAdmin: boolean; categories: string[] }
 
 const KEY = ['research-documents'];
-const useDocs = (box: Box, q: string, enabled = true) => useQuery({ queryKey: [...KEY, box, q], queryFn: () => get<DocList>('/research-documents', { box, q: q || undefined }), enabled });
+const DASHBOARD_LIMIT = 5;
+const useDocs = (box: Box, q: string, limit: number, enabled = true) => useQuery({ queryKey: [...KEY, box, q, limit], queryFn: () => get<DocList>('/research-documents', { box, q: q || undefined, limit }), enabled });
+
+/** Sidebar → Research Documents: every document, with search (super admins switch between theirs and all). */
+export function ResearchDocumentsPage() {
+  return (
+    <div className="space-y-4">
+      <PageHeader title="Research documents" description="Research uploaded by the research team. Super admins can see every uploaded document." />
+      <ResearchDocuments mode="page" />
+    </div>
+  );
+}
 
 /**
- * `researcher`: the research dashboard — upload, my uploads, assigned to me, (admin) all.
- * `dashboard`: any other dashboard — documents assigned to me, and (admin) all; hidden when there is nothing to show.
+ * `page`: the full list (sidebar → Research Documents), with search and upload.
+ * `researcher`: research dashboard card — upload and the latest few uploads.
+ * `dashboard`: other dashboards — super admins see the latest few uploads; hidden for everyone else or when empty.
  */
-export function ResearchDocuments({ mode }: { mode: 'researcher' | 'dashboard' }) {
+export function ResearchDocuments({ mode }: { mode: 'page' | 'researcher' | 'dashboard' }) {
   const qc = useQueryClient();
   const [sp] = useSearchParams();
   const focusId = Number(sp.get('doc')) || null;
   const { me } = useAuth();
   const isAdmin = !!me?.isAdmin;
+  const full = mode === 'page';
   // Researchers see their own uploads; super admins see every uploaded research document.
-  const [box, setBox] = useState<Box>(mode === 'researcher' ? 'uploaded' : 'all');
+  const [box, setBox] = useState<Box>(isAdmin && mode !== 'researcher' ? 'all' : 'uploaded');
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<ResearchDoc | 'new' | null>(null);
   const [removing, setRemoving] = useState<ResearchDoc | null>(null);
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
-  const list = useDocs(box, q, mode === 'researcher' || isAdmin);
+  const list = useDocs(box, full ? q : '', full ? 200 : DASHBOARD_LIMIT, mode !== 'dashboard' || isAdmin);
   const ref = useRef<HTMLDivElement>(null);
   const d = list.data;
   useEffect(() => { if (focusId && d?.data.some((x) => x.id === focusId)) ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [focusId, d]);
 
   // On other dashboards only super admins see the card, and only once something has been uploaded.
-  if (mode === 'dashboard' && (!isAdmin || !d || (!d.total && !q))) return null;
+  if (mode === 'dashboard' && (!isAdmin || !d || !d.total)) return null;
 
   const refresh = () => qc.invalidateQueries({ queryKey: KEY });
-  const tabs: [Box, string][] = mode === 'researcher' && isAdmin ? [['uploaded', 'Uploaded by me'], ['all', 'All research']] : [];
+  const tabs: [Box, string][] = full && isAdmin ? [['all', 'All research'], ['uploaded', 'Uploaded by me']] : [];
 
   return (
     <div ref={ref} id="research-documents">
-      <Card title={<span className="inline-flex items-center gap-2"><FileStack className="h-4 w-4 text-primary" />Research documents</span>}
-        description={mode === 'researcher' ? 'Upload your research documents. Super admins can see every uploaded document.' : 'Research documents uploaded by the research team.'}
-        actions={d?.canUpload && mode === 'researcher' ? <Button size="sm" onClick={() => setEditing('new')}><Upload className="h-4 w-4" />Upload research</Button> : undefined}>
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap gap-1.5">{tabs.map(([k, l]) => <Button key={k} size="sm" variant={box === k ? 'primary' : 'outline'} onClick={() => setBox(k)}>{l}</Button>)}</div>
-          <div className="relative sm:w-64"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-subtle" /><Input className="pl-8" placeholder="Search documents…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        </div>
+      <Card title={<span className="inline-flex items-center gap-2"><FileStack className="h-4 w-4 text-primary" />{full ? 'All research documents' : 'Latest research documents'}</span>}
+        description={full ? undefined : mode === 'researcher' ? 'Your most recent uploads. Super admins can see every uploaded document.' : 'The most recent research uploaded by the research team.'}
+        actions={<div className="flex flex-wrap gap-2">
+          {!full && <Link to="/research/documents"><Button size="sm" variant="outline">View all{d?.total ? ` (${d.total})` : ''}<ArrowRight className="h-4 w-4" /></Button></Link>}
+          {d?.canUpload && mode !== 'dashboard' && <Button size="sm" onClick={() => setEditing('new')}><Upload className="h-4 w-4" />Upload research</Button>}
+        </div>}>
+        {full && (
+          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap gap-1.5">{tabs.map(([k, l]) => <Button key={k} size="sm" variant={box === k ? 'primary' : 'outline'} onClick={() => setBox(k)}>{l}</Button>)}</div>
+            <div className="relative sm:w-64"><Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-subtle" /><Input className="pl-8" placeholder="Search documents…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+          </div>
+        )}
         {list.isError ? <ErrorState error={list.error} retry={() => list.refetch()} /> : !d ? <Skeleton className="h-28" /> : !d.data.length ? (
           <EmptyState icon={<FileStack className="h-7 w-7" />} title={q ? 'Nothing matches' : box === 'uploaded' ? 'No research uploaded yet' : 'No research documents yet'}
             body={box === 'uploaded' && !q ? 'Use “Upload research” to add a document.' : undefined} />
@@ -75,7 +93,7 @@ export function ResearchDocuments({ mode }: { mode: 'researcher' | 'dashboard' }
                   {doc.canEdit && <Button size="sm" variant="ghost" aria-label={`Delete ${doc.title}`} onClick={() => setRemoving(doc)}><Trash2 className="h-4 w-4" /></Button>}
                 </div>
               </div>
-              {doc.notes && <p className="mt-2 whitespace-pre-wrap text-sm">{doc.notes}</p>}
+              {doc.notes && <p className={cn('mt-2 whitespace-pre-wrap text-sm', !full && 'line-clamp-2')}>{doc.notes}</p>}
               {doc.files.length > 0 ? (
                 <div className="mt-2 grid gap-2 md:grid-cols-2">{doc.files.map((f) => (
                   <DocumentTile key={f.id} compact name={f.filename} filename={f.filename} mime={f.mime} meta={fileSize(f.sizeBytes)}
@@ -86,7 +104,7 @@ export function ResearchDocuments({ mode }: { mode: 'researcher' | 'dashboard' }
             </li>
           ))}</ul>
         )}
-        {d && d.total > d.data.length && <p className="mt-2 text-xs text-subtle">Showing the latest {d.data.length} of {d.total}. Search to find older documents.</p>}
+        {full && d && d.total > d.data.length && <p className="mt-2 text-xs text-subtle">Showing the latest {d.data.length} of {d.total}. Search to find older documents.</p>}
       </Card>
       <FilePreview target={preview} onClose={() => setPreview(null)} />
       {editing && <DocModal doc={editing === 'new' ? null : editing} categories={d?.categories ?? []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />}
