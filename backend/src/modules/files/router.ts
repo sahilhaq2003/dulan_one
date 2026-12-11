@@ -16,7 +16,7 @@ import { audit } from '../../lib/services.js';
 import { AuthUser, currentUser, can } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { canAccessTrial } from '../campaigns/service.js';
-import { canAccessResearchFile } from '../research/router.js';
+import { canAccessResearchFile, canAccessResearchDocument } from '../research/router.js';
 import { canAccessSubscriptionFile } from '../crm/serviceCycles.js';
 
 // ------------------------------------------------------------------ storage driver
@@ -77,6 +77,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'subscription') return !!entityId && canAccessSubscriptionFile(u, entityId, write);
   // 14-day trial: signed agreement, payment proof, reports and closure evidence.
   if (entityType === 'trial') return !!entityId && canAccessTrial(u, entityId, write);
+  // Research documents: uploader and super admins manage; the assignee views.
+  if (entityType === 'research_document') return !!entityId && canAccessResearchDocument(u, entityId, write);
   // Lead research attachments and email evidence (screenshots, .eml, PDFs).
   if (entityType === 'lead_research' || entityType === 'email_activity') return !!entityId && canAccessResearchFile(u, entityType, entityId, write);
   // Logos and images used by the invoice template (System Settings → Invoice template).

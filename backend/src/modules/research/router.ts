@@ -297,3 +297,108 @@ researchRouter.post('/research/:id/review', route(async (req, res) => {
   if (assignee.id !== r.researcherId) await notify({ userIds: [r.researcherId], type: 'research.approved', title: `Lead approved: ${r.companyName}`, body: `${result.lead.referenceNo} assigned to ${assignee.name}.`, entityType: 'lead_research', entityId: r.id, link: `/research/${r.id}` });
   res.json({ data: result });
 }));
+
+// ------------------------------------------------------------------ research documents
+/**
+ * Researchers upload research documents (files + notes) and assign them to a
+ * colleague. The uploader, the assignee and super admins can see them; the
+ * assignee and super admins see them on their dashboard.
+ */
+researchRouter.use('/research-documents', staffOnly);
+export const RESEARCH_DOC_CATEGORIES = ['Market research', 'Competitor analysis', 'Lead research', 'Content research', 'Client research', 'Other'] as const;
+
+type ResearchDocAccess = { uploadedById: number; assignedToId: number | null; deletedAt: Date | null };
+const canSeeDoc = (u: AuthUser, d: ResearchDocAccess) => u.kind !== 'CLIENT' && !d.deletedAt && (u.isAdmin || d.uploadedById === u.id || d.assignedToId === u.id);
+const canEditDoc = (u: AuthUser, d: ResearchDocAccess) => u.kind !== 'CLIENT' && !d.deletedAt && (u.isAdmin || d.uploadedById === u.id);
+const canUploadDocs = (u: AuthUser) => u.isAdmin || can(u, 'research.prospects') || isReviewer(u);
+
+/** File access for research document files (files router). Assignees may view, not change. */
+export async function canAccessResearchDocument(u: AuthUser, id: number, write = false): Promise<boolean> {
+  const d = await prisma.researchDocument.findUnique({ where: { id }, select: { uploadedById: true, assignedToId: true, deletedAt: true } });
+  return !!d && (write ? canEditDoc(u, d) : canSeeDoc(u, d));
+}
+
+async function loadDoc(u: AuthUser, id: number) {
+  const d = await prisma.researchDocument.findUnique({ where: { id } });
+  if (!d || !canSeeDoc(u, d)) throw notFound('Research document not found.');
+  return d;
+}
+
+async function notifyAssignee(u: AuthUser, d: { id: number; title: string; category: string | null; assignedToId: number | null }) {
+  if (!d.assignedToId || d.assignedToId === u.id) return;
+  await notify({ userIds: [d.assignedToId], type: 'research.document', title: `Research document for you: ${d.title}`, body: `${u.name} shared a research document${d.category ? ` (${d.category})` : ''} with you. Open your dashboard to view it.`, entityType: 'research_document', entityId: d.id, link: '/?doc=' + d.id });
+}
+
+researchRouter.get('/research-documents', route(async (req, res) => {
+  const u = currentUser(req);
+  const q = z.object({ box: z.enum(['uploaded', 'assigned', 'all']).default('assigned'), q: z.string().max(80).optional(), limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(req.query);
+  if (q.box === 'all' && !u.isAdmin) throw forbidden('Only a super admin can see every research document.');
+  const where: Prisma.ResearchDocumentWhereInput[] = [{ deletedAt: null }, q.box === 'uploaded' ? { uploadedById: u.id } : q.box === 'assigned' ? { assignedToId: u.id } : {}];
+  if (q.q) where.push({ OR: [{ title: { contains: q.q } }, { notes: { contains: q.q } }, { category: { contains: q.q } }] });
+  const [rows, total, unseen] = await Promise.all([
+    prisma.researchDocument.findMany({ where: { AND: where }, orderBy: { createdAt: 'desc' }, take: q.limit }),
+    prisma.researchDocument.count({ where: { AND: where } }),
+    prisma.researchDocument.count({ where: { deletedAt: null, assignedToId: u.id, viewedAt: null } }),
+  ]);
+  const files = rows.length ? await prisma.fileObject.findMany({ where: { entityType: 'research_document', entityId: { in: rows.map((r) => r.id) }, deletedAt: null }, select: { id: true, entityId: true, filename: true, mime: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: 'asc' } }) : [];
+  const names = await userNames(rows.flatMap((r) => [r.uploadedById, r.assignedToId]));
+  res.json({
+    data: rows.map((r) => ({ ...r, uploadedBy: names[r.uploadedById] ?? null, assignedTo: r.assignedToId ? names[r.assignedToId] ?? null : null, files: files.filter((f) => f.entityId === r.id), canEdit: canEditDoc(u, r), isNew: r.assignedToId === u.id && !r.viewedAt })),
+    total, unseen, canUpload: canUploadDocs(u), isAdmin: u.isAdmin, categories: RESEARCH_DOC_CATEGORIES,
+  });
+}));
+
+const docBody = z.object({ title: z.string().trim().min(2).max(190), category: z.string().trim().max(40).nullish(), notes: z.string().max(8000).nullish(), assignedToId: z.number().int().positive().nullish() });
+async function assertAssignee(id: number | null | undefined) {
+  if (!id) return;
+  const a = await prisma.user.findUnique({ where: { id }, select: { active: true, kind: true } });
+  if (!a?.active || a.kind === 'CLIENT') throw badRequest('Choose an active staff member to assign the document to.');
+}
+
+researchRouter.post('/research-documents', route(async (req, res) => {
+  const u = currentUser(req);
+  if (!canUploadDocs(u)) throw forbidden('You cannot upload research documents.');
+  const b = docBody.parse(req.body);
+  await assertAssignee(b.assignedToId);
+  const d = await prisma.researchDocument.create({ data: { title: b.title, category: b.category || null, notes: b.notes || null, assignedToId: b.assignedToId ?? null, uploadedById: u.id } });
+  await audit(prisma, u.id, 'research_document.created', 'research_document', d.id, { title: d.title, assignedToId: d.assignedToId }, req.ip);
+  res.status(201).json({ data: d });
+}));
+
+/** Called by the client once the files are uploaded, so the assignee is notified with the files in place. */
+researchRouter.post('/research-documents/:id/share', route(async (req, res) => {
+  const u = currentUser(req);
+  const d = await loadDoc(u, intParam(req.params.id));
+  if (!canEditDoc(u, d)) throw forbidden();
+  await notifyAssignee(u, d);
+  res.json({ ok: true });
+}));
+
+researchRouter.put('/research-documents/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  const d = await loadDoc(u, intParam(req.params.id));
+  if (!canEditDoc(u, d)) throw forbidden('Only the uploader or a super admin can change this document.');
+  const b = docBody.parse(req.body);
+  await assertAssignee(b.assignedToId);
+  const reassigned = (b.assignedToId ?? null) !== d.assignedToId;
+  const saved = await prisma.researchDocument.update({ where: { id: d.id }, data: { title: b.title, category: b.category || null, notes: b.notes || null, assignedToId: b.assignedToId ?? null, ...(reassigned ? { viewedAt: null } : {}) } });
+  await audit(prisma, u.id, 'research_document.updated', 'research_document', d.id, { assignedToId: saved.assignedToId }, req.ip);
+  if (reassigned) await notifyAssignee(u, saved);
+  res.json({ data: saved });
+}));
+
+researchRouter.post('/research-documents/:id/viewed', route(async (req, res) => {
+  const u = currentUser(req);
+  const d = await loadDoc(u, intParam(req.params.id));
+  if (d.assignedToId === u.id && !d.viewedAt) await prisma.researchDocument.update({ where: { id: d.id }, data: { viewedAt: new Date() } });
+  res.json({ ok: true });
+}));
+
+researchRouter.delete('/research-documents/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  const d = await loadDoc(u, intParam(req.params.id));
+  if (!canEditDoc(u, d)) throw forbidden('Only the uploader or a super admin can delete this document.');
+  await prisma.researchDocument.update({ where: { id: d.id }, data: { deletedAt: new Date() } });
+  await audit(prisma, u.id, 'research_document.deleted', 'research_document', d.id, { title: d.title }, req.ip);
+  res.status(204).end();
+}));

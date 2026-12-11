@@ -15,6 +15,7 @@ import { Badge, Button, Confirm, EmptyState, ErrorState, Field, Input, Kpi, Moda
 import { RefSelect } from '@/modules/resources/ResourceForm';
 import { cn, fmtDate, fmtDateTime, toLocalInput, fromLocalInput } from '@/lib/utils';
 import { ProbabilityInput } from './leadProfile';
+import { ResearchDocuments } from './researchDocuments';
 
 const errMsg = (e: unknown) => (e instanceof ApiError && (e.details as { missing?: string[] })?.missing ? `Complete before submitting: ${(e.details as { missing: string[] }).missing.join(' · ')}` : (e as Error).message);
 const STATUS_TONE = (s: string) => (s === 'Pending Approval' || s === 'Corrections Requested' ? 'warning' : statusTone(s));
@@ -116,6 +117,7 @@ export function ResearchHome({ embedded }: { embedded?: boolean }) {
         actions={<Button loading={busy} onClick={create}><Plus className="h-4 w-4" />Create new lead</Button>} />
       <ResearchGuide />
       <SalesResources />
+      <ResearchDocuments mode="researcher" />
       {d?.reviewer && (
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={scope === 'mine' ? 'primary' : 'outline'} onClick={() => setSp({ scope: 'mine' }, { replace: true })}>My research</Button>

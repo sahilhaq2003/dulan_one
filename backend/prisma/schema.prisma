@@ -3057,6 +3057,28 @@ model LeadResearch {
   @@map("lead_research")
 }
 
+/**
+ * Research documents: files a researcher uploads (market, competitor, content research…)
+ * and assigns to a colleague. Visible to the uploader, the assignee and super admins.
+ * Files are FileObject rows with entityType "research_document".
+ */
+model ResearchDocument {
+  id           Int       @id @default(autoincrement())
+  title        String    @db.VarChar(190)
+  category     String?   @db.VarChar(40)
+  notes        String?   @db.Text
+  uploadedById Int
+  assignedToId Int?
+  viewedAt     DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([assignedToId, deletedAt])
+  @@index([uploadedById, deletedAt])
+  @@map("research_documents")
+}
+
 model LeadEmailActivity {
   id           Int           @id @default(autoincrement())
   researchId   Int?
