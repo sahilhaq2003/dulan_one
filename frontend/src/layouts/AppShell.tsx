@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import { toast } from 'sonner';
-import { Bell, ExternalLink, MessageSquare, X, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
+import { ArrowLeft, Bell, ExternalLink, MessageSquare, X, Menu as MenuIcon, PanelLeftClose, PanelLeftOpen, Plus, Search, Sun, Moon, Monitor, LogOut, KeyRound, Timer as TimerIcon } from 'lucide-react';
 import { NAVIGATION, PORTAL_NAVIGATION, allowed } from '@/routes/navigation';
 import { useAuth } from '@/lib/auth';
 import { get, post, put, getToken, onTokenChange, API_ORIGIN } from '@/lib/api';
@@ -259,6 +259,7 @@ export function AppShell() {
             }
           >
             <div key={loc.pathname} className="animate-page-enter">
+              <BackButton />
               <Outlet />
             </div>
           </Suspense>
@@ -312,5 +313,32 @@ function GlobalSearch() {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Back button on every page except the home dashboards: returns to the previous
+ * page, or to the parent page when there is no in-app history (opened from a link).
+ */
+/** Parent paths that are not pages themselves → the list page to go back to. */
+const BACK_PARENT: Record<string, string> = {
+  'sales/leads': '/r/leads', clients: '/r/clients', trials: '/campaigns', 'social/content': '/social', 'finance/journals': '/finance', 'portal/content': '/portal',
+};
+const NO_INDEX = new Set(['r', 'time', 'admin', 'sales']);
+
+function BackButton() {
+  const loc = useLocation();
+  const nav = useNavigate();
+  if (['/', '/portal', '/chat'].includes(loc.pathname) || loc.pathname.startsWith('/chat/')) return null;
+  const goBack = () => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0;
+    if (idx > 0) { nav(-1); return; }
+    const parent = loc.pathname.split('/').filter(Boolean).slice(0, -1).join('/');
+    nav(BACK_PARENT[parent] ?? (parent && !NO_INDEX.has(parent) ? `/${parent}` : '/'));
+  };
+  return (
+    <button type="button" onClick={goBack} className="mb-3 inline-flex items-center gap-1.5 rounded-md px-2 py-1 -ml-2 text-sm font-medium text-subtle transition-colors hover:bg-muted hover:text-fg">
+      <ArrowLeft className="h-4 w-4" aria-hidden />Back
+    </button>
   );
 }
