@@ -14,10 +14,24 @@ export const todayLocal = () => localDate(new Date(), TZ);
 export function seesAllTrials(u: AuthUser): boolean {
   return scope(u, 'trials.manage') === 'all' || can(u, 'trials.verify_payment') || can(u, 'trials.close') || can(u, 'campaigns.manage');
 }
-/** Prisma filter for the trials a user may see. */
+/**
+ * Campaign lock: a locked campaign is open only to super admins, its owner and
+ * the users a super admin granted access. Prisma filter on SalesCampaign.
+ */
+export function campaignAccessWhere(u: AuthUser): Record<string, unknown> {
+  if (u.isAdmin && u.kind !== 'CLIENT') return {};
+  return { OR: [{ locked: false }, { ownerId: u.id }, { access: { some: { userId: u.id } } }] };
+}
+export async function canOpenCampaign(u: AuthUser, c: { id: number; locked: boolean; ownerId: number | null }): Promise<boolean> {
+  if (!c.locked || (u.isAdmin && u.kind !== 'CLIENT') || c.ownerId === u.id) return true;
+  return (await prisma.campaignAccess.count({ where: { campaignId: c.id, userId: u.id } })) > 0;
+}
+
+/** Prisma filter for the trials a user may see (never trials of a campaign locked to them). */
 export function trialWhere(u: AuthUser): Record<string, unknown> {
-  if (seesAllTrials(u)) return {};
-  return { OR: [{ salesOwnerId: u.id }, { marketingOwnerId: u.id }, { producerId: u.id }, { financeReviewerId: u.id }, { lead: { ownerId: u.id } }] };
+  const lock = u.isAdmin ? [] : [{ campaign: campaignAccessWhere(u) }];
+  if (seesAllTrials(u)) return lock.length ? { AND: lock } : {};
+  return { AND: [...lock, { OR: [{ salesOwnerId: u.id }, { marketingOwnerId: u.id }, { producerId: u.id }, { financeReviewerId: u.id }, { lead: { ownerId: u.id } }] }] };
 }
 export async function canAccessTrial(u: AuthUser, id: number, write = false): Promise<boolean> {
   if (u.kind === 'CLIENT' || !can(u, 'campaigns.view')) return false;

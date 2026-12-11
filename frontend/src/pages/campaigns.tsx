@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   AlertTriangle, ArrowRight, CalendarClock, CheckCircle2, ClipboardCopy, Clock, ExternalLink, GraduationCap, MessageCircle, Phone, PhoneCall, Plus, Rocket, Search, Send, Settings2, Target, Trophy, UserCog, Users2, XCircle,
-  Pencil,
+  Lock, Pencil,
 } from 'lucide-react';
 import { RESOURCE_MAP, LEAD_CAMPAIGN_STATUSES, CLOSED_LEAD_STATUSES } from '@dulan/domain';
 import { get, post, put, download, ApiError } from '@/lib/api';
@@ -22,6 +22,7 @@ import { cn, money, fmtDate, fmtDateTime, toLocalInput, fromLocalInput, today, a
 import { campaignColor, tint } from '@/lib/campaignColor';
 import { FilePreview, PreviewTarget } from '@/modules/shared/FilePreview';
 import { DocumentTile, fileSize } from '@/modules/shared/DocumentTile';
+import { PackageProposals, CampaignAccessButton } from './campaignExtras';
 
 /* ------------------------------------------------------------------ shared helpers */
 
@@ -96,7 +97,7 @@ export function CampaignsPage() {
                   <h2 className="mt-0.5 truncate text-base font-semibold transition-colors" style={{ ['--campaign' as string]: color }}><span className="group-hover:text-[color:var(--campaign)]">{c.name}</span></h2>
                   <p className="mt-0.5 text-xs text-subtle">{c.startDate ? fmtDate(c.startDate) : 'No start date'} → {c.endDate ? fmtDate(c.endDate) : 'open-ended'}{c.ownerName ? ` · Owner ${c.ownerName}` : ''}</p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5"><Badge tone={statusTone(c.status)}>{c.status}</Badge>{c.status === 'Active' && !c.acceptsIntake && <Badge tone="warning">Intake closed</Badge>}</div>
+                <div className="flex shrink-0 items-center gap-1.5">{c.locked && <Badge tone="warning"><Lock className="mr-1 h-3 w-3" aria-hidden />Locked</Badge>}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{c.status === 'Active' && !c.acceptsIntake && <Badge tone="warning">Intake closed</Badge>}</div>
               </div>
               <div className="mt-4 grid grid-cols-3 gap-2 text-center sm:grid-cols-5">
                 <Stat label="Leads" value={c.kpis.leads} />
@@ -144,9 +145,10 @@ export function CampaignWorkspace() {
     <div>
       <PageHeader
         breadcrumbs={<Link to="/campaigns" className="text-xs text-subtle hover:text-primary">Campaigns</Link>}
-        title={<span className="flex flex-wrap items-center gap-2"><span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c), boxShadow: `0 0 0 4px ${tint(campaignColor(c), 0.18)}` }} aria-hidden />{c.name}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{!c.acceptsIntake && c.status === 'Active' && <Badge tone="warning">Intake closed</Badge>}</span>}
+        title={<span className="flex flex-wrap items-center gap-2"><span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: campaignColor(c), boxShadow: `0 0 0 4px ${tint(campaignColor(c), 0.18)}` }} aria-hidden />{c.name}<Badge tone={statusTone(c.status)}>{c.status}</Badge>{c.locked && <Badge tone="warning"><Lock className="mr-1 h-3 w-3" aria-hidden />Locked</Badge>}{!c.acceptsIntake && c.status === 'Active' && <Badge tone="warning">Intake closed</Badge>}</span>}
         description={`${c.code} · ${kindLabel(c.kind)} · ${c.startDate ? fmtDate(c.startDate) : '—'} → ${c.endDate ? fmtDate(c.endDate) : 'open-ended'}`}
         actions={<div className="flex flex-wrap gap-2">
+          {c.canManageAccess && <CampaignAccessButton campaign={c} />}
           {can('campaigns.manage') && tab !== 'settings' && <Button size="sm" variant="outline" onClick={() => setTab('settings')}><Pencil className="h-4 w-4" />Edit campaign</Button>}
           <RecordDeleteButtons resource="sales-campaigns" record={c} after="/campaigns" />
         </div>}
@@ -558,6 +560,7 @@ function ResourcesTab({ campaign }: { campaign: any }) {
   return (
     <div className="space-y-5">
       {d.training && <Link to="/training" className="flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm hover:bg-primary/10"><GraduationCap className="h-5 w-5 text-primary" /><span className="flex-1"><b>Sales training & scripts</b><span className="block text-xs text-subtle">{d.training.title} — call scripts, objection handling and the trial rules.</span></span><ArrowRight className="h-4 w-4 text-primary" /></Link>}
+      <PackageProposals campaignId={campaign.id} />
       {groupA.length > 0 && <PackageGroup title="Package A — full social media management" note="Standard continuation offer. Four-week cycle; Facebook, Instagram, TikTok and ongoing ad management included; client-funded ad spend is separate. Starter is recommended. Present at the information/call stage, Day 7 and Day 12." packages={groupA} />}
       {groupB.length > 0 && <PackageGroup title="Package B — budget-friendly content (fallback)" note="Only after the one-week decision period, for non-converted trial clients — never as an automatic discount. Does NOT include account management, publishing, ad management or reporting unless approved in writing. Always say “Package B” when quoting." packages={groupB} warn />}
       {Object.entries(other.reduce((acc: Record<string, any[]>, p: any) => { (acc[p.serviceCategory || 'Other packages'] ??= []).push(p); return acc; }, {})).map(([cat, list]) => <PackageGroup key={cat} title={cat} packages={list as any[]} />)}

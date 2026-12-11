@@ -2803,14 +2803,50 @@ model SalesCampaign {
   settings          Json?
   ownerId           Int?
   notes             String?           @db.Text
+  // Locked campaigns are visible only to super admins, the owner and users granted access.
+  locked            Boolean           @default(false)
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   owner             User?             @relation("CampaignOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   leads             Lead[]
   trials            TrialEnrollment[]
   packages          CampaignPackage[]
+  access            CampaignAccess[]
+  proposals         CampaignProposal[]
 
   @@map("sales_campaigns")
+}
+
+/** Users allowed into a locked campaign (chosen by a super admin). */
+model CampaignAccess {
+  campaignId Int
+  userId     Int
+  createdAt  DateTime      @default(now())
+  campaign   SalesCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, userId])
+  @@index([userId])
+  @@map("campaign_access")
+}
+
+/**
+ * Package proposals for a campaign (Packages & scripts tab): PDF/HTML proposals and
+ * package documents uploaded by campaign managers. Files: entityType "campaign_proposal".
+ */
+model CampaignProposal {
+  id          Int           @id @default(autoincrement())
+  campaignId  Int
+  title       String        @db.VarChar(190)
+  description String?       @db.Text
+  packageId   Int?
+  position    Int           @default(0)
+  createdById Int?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  campaign    SalesCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+  @@map("campaign_proposals")
 }
 
 model CampaignPackage {

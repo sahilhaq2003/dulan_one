@@ -11,6 +11,7 @@ import { REFERENCE_PREFIXES, contactKeys, calculateInvoice, toMinor, allocate, w
 import { prisma, route, intParam, notFound, badRequest, conflict, forbidden, dec, toDec, dateOnly } from '../../lib/core.js';
 import { audit, activity, nextNumber, notify } from '../../lib/services.js';
 import { sha256, randomToken } from '../../lib/security.js';
+import { campaignAccessWhere } from '../campaigns/service.js';
 import { currentUser, can, assertCan, staffOnly } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { createProject } from '../projects/service.js';
@@ -242,7 +243,7 @@ crmRouter.get('/packages/:id/campaigns', route(async (req, res) => {
   const links = await prisma.campaignPackage.findMany({ where: { packageId: id }, include: { campaign: { select: { id: true, code: true, name: true, status: true, kind: true, color: true } } } });
   const canEdit = canLinkCampaigns(u);
   const available = canEdit
-    ? await prisma.salesCampaign.findMany({ where: { status: { notIn: ['Archived', 'Deleted'] } }, select: { id: true, code: true, name: true, status: true, kind: true, color: true }, orderBy: { createdAt: 'desc' }, take: 300 })
+    ? await prisma.salesCampaign.findMany({ where: { AND: [{ status: { notIn: ['Archived', 'Deleted'] } }, campaignAccessWhere(u)] }, select: { id: true, code: true, name: true, status: true, kind: true, color: true }, orderBy: { createdAt: 'desc' }, take: 300 })
     : [];
   res.json({ data: { linked: links.map((l) => ({ ...l.campaign, offerGroup: l.offerGroup })), available, canEdit } });
 }));

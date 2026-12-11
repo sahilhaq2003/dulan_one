@@ -2144,10 +2144,33 @@ CREATE TABLE `sales_campaigns` (
   `settings` JSON NULL,
   `ownerId` INTEGER NULL,
   `notes` TEXT NULL,
+  `locked` BOOLEAN NOT NULL DEFAULT false,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updatedAt` DATETIME(3) NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `sales_campaigns_code_key`(`code`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `campaign_access` (
+  `campaignId` INTEGER NOT NULL,
+  `userId` INTEGER NOT NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  INDEX `campaign_access_userId_idx`(`userId`),
+  PRIMARY KEY (`campaignId`, `userId`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE TABLE `campaign_proposals` (
+  `id` INTEGER NOT NULL AUTO_INCREMENT,
+  `campaignId` INTEGER NOT NULL,
+  `title` VARCHAR(190) NOT NULL,
+  `description` TEXT NULL,
+  `packageId` INTEGER NULL,
+  `position` INTEGER NOT NULL DEFAULT 0,
+  `createdById` INTEGER NULL,
+  `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updatedAt` DATETIME(3) NOT NULL,
+  INDEX `campaign_proposals_campaignId_idx`(`campaignId`),
+  PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 CREATE TABLE `campaign_packages` (
@@ -2615,6 +2638,10 @@ ALTER TABLE `chat_reactions` ADD CONSTRAINT `chat_reactions_messageId_fkey` FORE
 ALTER TABLE `chat_reactions` ADD CONSTRAINT `chat_reactions_userId_fkey` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `sales_campaigns` ADD CONSTRAINT `sales_campaigns_ownerId_fkey` FOREIGN KEY (`ownerId`) REFERENCES `users`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;
 ALTER TABLE `campaign_packages` ADD CONSTRAINT `campaign_packages_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE `campaign_access` ADD CONSTRAINT `campaign_access_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+
+ALTER TABLE `campaign_proposals` ADD CONSTRAINT `campaign_proposals_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_campaignId_fkey` FOREIGN KEY (`campaignId`) REFERENCES `sales_campaigns`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_leadId_fkey` FOREIGN KEY (`leadId`) REFERENCES `leads`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE `trial_enrollments` ADD CONSTRAINT `trial_enrollments_clientId_fkey` FOREIGN KEY (`clientId`) REFERENCES `clients`(`id`) ON DELETE SET NULL ON UPDATE CASCADE;

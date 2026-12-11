@@ -38,6 +38,8 @@ test('upload sniffing trusts content, not names', () => {
   assert.equal(sniffUpload(exe, 'invoice.pdf'), null, 'executable disguised as PDF');
   assert.equal(sniffUpload(png, 'design.html'), null, 'image with html extension');
   assert.equal(sniffUpload(html, 'page.html'), null, 'html not allowed');
+  assert.equal(sniffUpload(html, 'proposal.html', { allowHtml: true }), 'text/html', 'html allowed where opted in');
+  assert.equal(sniffUpload(png, 'proposal.html', { allowHtml: true }), null, 'binary with html extension still rejected');
   assert.equal(sniffUpload(Buffer.from('name,phone\nA,077'), 'leads.csv'), 'text/csv');
   assert.equal(sniffUpload(Buffer.from([0, 1, 2, 3]), 'x.csv'), null, 'binary is not csv');
 });

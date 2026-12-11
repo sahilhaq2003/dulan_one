@@ -16,7 +16,7 @@ import { prisma, route, intParam, notFound, badRequest, forbidden, unprocessable
 import { audit, activity, nextNumber, notify, usersWithPermission } from '../../lib/services.js';
 import { currentUser, can, scope, staffOnly, AuthUser } from '../../middleware/auth.js';
 import { findDuplicates } from '../campaigns/router.js';
-import { userNames } from '../campaigns/service.js';
+import { userNames, campaignAccessWhere } from '../campaigns/service.js';
 
 export const researchRouter = Router();
 researchRouter.use('/research', staffOnly);
@@ -96,7 +96,7 @@ researchRouter.get('/research/:id', route(async (req, res) => {
   const [files, emailFiles, campaigns] = await Promise.all([
     prisma.fileObject.findMany({ where: { entityType: 'lead_research', entityId: r.id, deletedAt: null }, select: { id: true, filename: true, mime: true, sizeBytes: true, createdAt: true } }),
     prisma.fileObject.findMany({ where: { entityType: 'email_activity', entityId: { in: r.emails.map((e) => e.id) }, deletedAt: null }, select: { id: true, entityId: true, filename: true, sizeBytes: true } }),
-    prisma.salesCampaign.findMany({ where: { status: 'Active', kind: 'industry' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+    prisma.salesCampaign.findMany({ where: { AND: [{ status: 'Active', kind: 'industry' }, campaignAccessWhere(u)] }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ]);
   const names = await userNames([r.researcherId, r.assignedToId, r.approvedById, r.reviewedById, ...r.emails.map((e) => e.userId)]);
   const dup = EDITABLE.includes(r.status) || r.status === 'Pending Approval' ? await findDuplicates({ name: r.companyName, phone: r.phone, email: r.email }) : { leads: [], clients: [] };

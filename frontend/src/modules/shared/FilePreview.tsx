@@ -7,7 +7,7 @@ import { Button } from '@/components/ui';
 
 const EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', html: 'text/html', htm: 'text/html',
 };
 const isGeneric = (m?: string) => !m || m === 'application/octet-stream' || m === 'binary/octet-stream';
 function sniffMime(blobType: string, known?: string, name?: string): string {
@@ -51,6 +51,8 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
   const isPdf = mime.includes('pdf');
   const isImage = mime.startsWith('image/');
   const isVideo = mime.startsWith('video/');
+  // HTML proposals render in a sandbox with no scripts, forms or same-origin access.
+  const isHtml = mime.startsWith('text/html');
   const save = () => { if (target) download(target.path, target.query).catch((e) => toast.error((e as Error).message)); };
 
   return (
@@ -62,7 +64,7 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
             <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
             <Dialog.Title className="min-w-0 flex-1 truncate text-sm font-semibold">{target?.title}</Dialog.Title>
             <Dialog.Description className="sr-only">Document preview</Dialog.Description>
-            {url && <Button variant="ghost" size="sm" onClick={() => window.open(url, '_blank', 'noopener')}><ExternalLink className="h-4 w-4" />Open in new tab</Button>}
+            {url && !isHtml && <Button variant="ghost" size="sm" onClick={() => window.open(url, '_blank', 'noopener')}><ExternalLink className="h-4 w-4" />Open in new tab</Button>}
             <Button size="sm" onClick={save}><Download className="h-4 w-4" />Download</Button>
             <Dialog.Close className="rounded-md p-1.5 text-subtle hover:bg-muted" aria-label="Close preview"><X className="h-4 w-4" /></Dialog.Close>
           </div>
@@ -73,6 +75,8 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
               <div className="flex h-full items-center justify-center text-subtle"><Loader2 className="h-6 w-6 animate-spin" aria-label="Loading preview" /></div>
             ) : isPdf ? (
               <iframe src={url} title={target?.title ?? 'Preview'} className="h-full w-full border-0 bg-white" />
+            ) : isHtml ? (
+              <iframe src={url} sandbox="" referrerPolicy="no-referrer" title={target?.title ?? 'Preview'} className="h-full w-full border-0 bg-white" />
             ) : isImage ? (
               <div className="flex h-full items-center justify-center overflow-auto p-4"><img src={url} alt={target?.title ?? ''} className="max-h-full max-w-full rounded-md object-contain shadow" /></div>
             ) : isVideo ? (

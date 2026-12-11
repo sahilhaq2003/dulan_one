@@ -27,6 +27,12 @@ const PROJECT_CHILDREN = ['tasks', 'milestones', 'content-items', 'project-risks
 
 /** Prisma where-clause implementing the user's record scope for this resource. */
 export function scopeWhere(def: ResourceDef, u: AuthUser, permission = def.permissions.view): Record<string, unknown> {
+  const base = baseScopeWhere(def, u, permission);
+  // Locked sales campaigns: only super admins, the owner and users granted access (see campaigns/service.ts).
+  if (def.key === 'sales-campaigns' && !u.isAdmin) return { AND: [base, { OR: [{ locked: false }, { ownerId: u.id }, { access: { some: { userId: u.id } } }] }] };
+  return base;
+}
+function baseScopeWhere(def: ResourceDef, u: AuthUser, permission: string): Record<string, unknown> {
   const s = scope(u, permission);
   if (!s) throw forbidden();
   const projectChild = PROJECT_CHILDREN.includes(def.key);

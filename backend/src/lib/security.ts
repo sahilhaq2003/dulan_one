@@ -94,8 +94,11 @@ const OFFICE: Record<string, string> = {
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
 /** Returns the trusted MIME type or null if the content does not match an allowed type. */
-export function sniffUpload(buf: Buffer, filename: string): string | null {
+export function sniffUpload(buf: Buffer, filename: string, opts: { allowHtml?: boolean } = {}): string | null {
   const ext = (filename.split('.').pop() ?? '').toLowerCase();
+  // HTML is accepted only where explicitly allowed (campaign package proposals). It is served as an
+  // attachment with nosniff + sandbox CSP and previewed in a script-less sandboxed iframe.
+  if (opts.allowHtml && (ext === 'html' || ext === 'htm')) return isPlainText(buf) ? 'text/html' : null;
   for (const s of SIGNATURES) {
     if (s.test(buf) && s.ext.includes(ext)) return OFFICE[ext] ?? (ext === 'txt' ? 'text/plain' : s.mime);
   }

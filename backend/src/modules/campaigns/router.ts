@@ -20,10 +20,10 @@ import { audit, activity, nextNumber, notify, usersWithPermission } from '../../
 import { currentUser, can, assertCan, staffOnly, scope, AuthUser } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { createProject } from '../projects/service.js';
-import { todayLocal, trialWhere, seesAllTrials, userNames, contactConfig, syncTrialStatus } from './service.js';
+import { todayLocal, trialWhere, seesAllTrials, userNames, contactConfig, syncTrialStatus, campaignAccessWhere, canOpenCampaign } from './service.js';
 
 export const campaignsRouter = Router();
-campaignsRouter.use(['/campaigns', '/campaign-leads', '/trials'], staffOnly);
+campaignsRouter.use(['/campaigns', '/campaign-leads', '/trials', '/campaign-proposals'], staffOnly);
 const leadDef = resourceDef('leads');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/);
@@ -47,15 +47,18 @@ async function stageFor(tx: Prisma.TransactionClient, status: string): Promise<n
   return (await tx.pipelineStage.findFirst({ where: { key } }))?.id;
 }
 
-async function loadCampaign(id: number) {
+const LOCKED_MSG = 'This campaign is locked. Ask a super admin for access.';
+async function loadCampaign(u: AuthUser, id: number) {
   const c = await prisma.salesCampaign.findUnique({ where: { id } });
   if (!c) throw notFound('Campaign not found.');
+  if (!(await canOpenCampaign(u, c))) throw forbidden(LOCKED_MSG);
   return c;
 }
 async function loadLead(u: AuthUser, id: number, perm = 'leads.view') {
   const lead = await prisma.lead.findFirst({ where: { AND: [{ id }, scopeWhere(leadDef, u, perm)] }, include: { campaign: true } });
   if (!lead) throw notFound();
   if (!lead.campaignId || !lead.campaign) throw badRequest('This lead is not part of a campaign.');
+  if (!(await canOpenCampaign(u, lead.campaign))) throw forbidden(LOCKED_MSG);
   return lead as typeof lead & { campaign: NonNullable<typeof lead.campaign> };
 }
 async function loadTrial(u: AuthUser, id: number) {
@@ -77,7 +80,7 @@ const uniq = <T,>(a: T[]) => [...new Set(a)];
 campaignsRouter.get('/campaigns', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const campaigns = await prisma.salesCampaign.findMany({ where: req.query.archived === 'true' ? {} : { status: { not: 'Archived' } }, orderBy: [{ status: 'asc' }, { startDate: 'desc' }] });
+  const campaigns = await prisma.salesCampaign.findMany({ where: { AND: [req.query.archived === 'true' ? {} : { status: { not: 'Archived' } }, campaignAccessWhere(u)] }, orderBy: [{ status: 'asc' }, { startDate: 'desc' }] });
   const leadScope = scopeWhere(leadDef, u);
   const [leadCounts, trialCounts, paid] = await Promise.all([
     prisma.lead.groupBy({ by: ['campaignId'], where: { AND: [leadScope, { archived: false, campaignId: { in: campaigns.map((c) => c.id) } }] }, _count: { _all: true } }),
@@ -90,7 +93,7 @@ campaignsRouter.get('/campaigns', route(async (req, res) => {
       const t = trialCounts.filter((x) => x.campaignId === c.id);
       const count = (s: string[]) => t.filter((x) => s.includes(x.status)).reduce((a, x) => a + x._count._all, 0);
       return {
-        ...c, ownerName: c.ownerId ? names[c.ownerId] : null, acceptsIntake: campaignAcceptsIntake({ status: c.status, startDate: ymd(c.startDate), endDate: ymd(c.endDate) }, todayLocal()),
+        ...c, ownerName: c.ownerId ? names[c.ownerId] : null, canManageAccess: u.isAdmin, acceptsIntake: campaignAcceptsIntake({ status: c.status, startDate: ymd(c.startDate), endDate: ymd(c.endDate) }, todayLocal()),
         kpis: { leads: leadCounts.find((x) => x.campaignId === c.id)?._count._all ?? 0, activeTrials: count(['Trial active']), decisionPending: count(['Trial completed', 'Decision pending', 'Paid agreement / payment pending']), paid: count(['Paid active']), revenue: String(paid.find((x) => x.campaignId === c.id)?._sum.conversionFee ?? 0) },
       };
     }),
@@ -100,7 +103,7 @@ campaignsRouter.get('/campaigns', route(async (req, res) => {
 campaignsRouter.get('/campaigns/:id/overview', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const today = todayLocal();
   const leads = await prisma.lead.findMany({ where: { AND: [scopeWhere(leadDef, u), { campaignId: c.id, archived: false }] }, select: { ...LEAD_SELECT, trial: false } });
   const trials = await prisma.trialEnrollment.findMany({ where: { AND: [trialWhere(u), { campaignId: c.id }] }, select: { id: true, status: true, startDate: true, paymentStatus: true, conversionGroup: true, conversionFee: true, closureReason: true, salesOwnerId: true } });
@@ -125,7 +128,7 @@ campaignsRouter.get('/campaigns/:id/overview', route(async (req, res) => {
   })).sort((a, b) => b.openLeads - a.openLeads);
   res.json({
     data: {
-      campaign: { ...c, acceptsIntake: campaignAcceptsIntake({ status: c.status, startDate: ymd(c.startDate), endDate: ymd(c.endDate) }, today) },
+      campaign: { ...c, canManageAccess: u.isAdmin, canManageProposals: canManageProposals(u), acceptsIntake: campaignAcceptsIntake({ status: c.status, startDate: ymd(c.startDate), endDate: ymd(c.endDate) }, today) },
       kpis: {
         leads: leads.length, responded: leads.filter((l) => l.respondedAt || l.callBookedAt || l.lastCallOutcome === 'Answered' || l.lastCallOutcome === 'Interested').length,
         disqualified: byStatus.Disqualified ?? 0, notInterested: byStatus['Not interested'] ?? 0, waitingList: byStatus['Waiting list'] ?? 0, qualified: (byStatus.Qualified ?? 0) + (byStatus['Awaiting agreement / payment'] ?? 0) + (byStatus['Ready to start'] ?? 0),
@@ -145,7 +148,7 @@ campaignsRouter.get('/campaigns/:id/overview', route(async (req, res) => {
 campaignsRouter.put('/campaigns/:id/packages', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.manage');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const items = z.array(z.object({ packageId: z.number().int().positive(), offerGroup: z.enum(['A', 'B']).nullish() })).max(60).parse(req.body.items);
   await prisma.$transaction(async (tx) => {
     await tx.campaignPackage.deleteMany({ where: { campaignId: c.id } });
@@ -159,7 +162,7 @@ campaignsRouter.put('/campaigns/:id/packages', route(async (req, res) => {
 campaignsRouter.get('/campaigns/:id/resources', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const links = await prisma.campaignPackage.findMany({ where: { campaignId: c.id }, orderBy: { position: 'asc' } });
   const packages = await prisma.servicePackage.findMany({ where: { id: { in: links.map((l) => l.packageId) } } });
   const templates = await prisma.messageTemplate.findMany({ where: { active: true, category: c.kind === 'trial' ? { in: ['trial', 'sales'] } : { in: ['sales', 'general'] } }, orderBy: [{ category: 'asc' }, { id: 'asc' }] });
@@ -176,7 +179,7 @@ campaignsRouter.get('/campaigns/:id/resources', route(async (req, res) => {
 campaignsRouter.get('/campaigns/:id/leads', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const q = z.object({ status: z.string().max(40).optional(), owner: z.string().optional(), q: z.string().max(80).optional(), track: z.enum(['inbound', 'outbound']).optional() }).parse(req.query);
   const where: Prisma.LeadWhereInput[] = [scopeWhere(leadDef, u) as Prisma.LeadWhereInput, { campaignId: c.id, archived: false }];
   if (q.status) where.push(q.status === 'New' ? { OR: [{ campaignStatus: 'New' }, { campaignStatus: null }] } : { campaignStatus: q.status });
@@ -237,7 +240,7 @@ campaignsRouter.post('/campaigns/:id/leads/check', route(async (req, res) => {
 campaignsRouter.post('/campaigns/:id/leads', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'leads.create');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const b = intakeSchema.parse(req.body);
   if (!campaignAcceptsIntake({ status: c.status, startDate: ymd(c.startDate), endDate: ymd(c.endDate) }, todayLocal()) && !can(u, 'campaigns.manage')) throw unprocessable(`“${c.name}” is not accepting new leads (status ${c.status}${c.endDate ? `, ended ${ymd(c.endDate)}` : ''}). Existing leads and trials remain actionable.`);
   const ownerId = b.ownerId ?? u.id;
@@ -407,7 +410,7 @@ campaignsRouter.post('/campaign-leads/:id/assign', route(async (req, res) => {
 campaignsRouter.get('/campaigns/:id/trials', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const today = todayLocal();
   const rows = await prisma.trialEnrollment.findMany({ where: { AND: [trialWhere(u), { campaignId: c.id }] }, include: { lead: { select: { name: true, contactPerson: true, phone: true } }, milestones: { where: { status: 'Pending' }, orderBy: { dueDate: 'asc' }, take: 1 } }, orderBy: { createdAt: 'desc' } });
   const names = await userNames(rows.flatMap((r) => [r.salesOwnerId, r.marketingOwnerId]));
@@ -426,7 +429,7 @@ campaignsRouter.get('/campaigns/:id/trials', route(async (req, res) => {
 campaignsRouter.post('/campaigns/:id/trials', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'trials.manage');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   if (c.kind !== 'trial') throw badRequest('Trials can only be created in a trial campaign.');
   const b = z.object({ leadId: z.number().int().positive() }).parse(req.body);
   const lead = await prisma.lead.findFirst({ where: { AND: [{ id: b.leadId }, scopeWhere(leadDef, u, 'leads.edit')] }, include: { trial: true, convertedClient: true } });
@@ -822,7 +825,7 @@ campaignsRouter.post('/trials/:id/reopen', route(async (req, res) => {
 campaignsRouter.get('/campaigns/:id/calendar', route(async (req, res) => {
   const u = currentUser(req);
   assertCan(u, 'campaigns.view');
-  const c = await loadCampaign(intParam(req.params.id));
+  const c = await loadCampaign(u, intParam(req.params.id));
   const today = todayLocal();
   const q = z.object({ from: isoDate.default(addDays(today, -7)), to: isoDate.default(addDays(today, 30)) }).parse(req.query);
   const [milestones, leads] = await Promise.all([
@@ -851,3 +854,102 @@ campaignsRouter.get('/campaign-leads/:id', route(async (req, res) => {
 }));
 
 export { seesAllTrials };
+
+// ------------------------------------------------------------------ campaign lock & access (super admin)
+function assertSuperAdmin(u: AuthUser) { if (!u.isAdmin || u.kind === 'CLIENT') throw forbidden('Only a super admin can lock campaigns and choose who has access.'); }
+
+campaignsRouter.get('/campaigns/:id/access', route(async (req, res) => {
+  const u = currentUser(req);
+  assertSuperAdmin(u);
+  const c = await loadCampaign(u, intParam(req.params.id));
+  const [users, granted] = await Promise.all([
+    prisma.user.findMany({ where: { active: true, kind: { not: 'CLIENT' } }, select: { id: true, name: true, email: true, role: { select: { name: true } } }, orderBy: { name: 'asc' } }),
+    prisma.campaignAccess.findMany({ where: { campaignId: c.id }, select: { userId: true } }),
+  ]);
+  const ids = new Set(granted.map((g) => g.userId));
+  res.json({ data: { locked: c.locked, ownerId: c.ownerId, users: users.map((x) => ({ id: x.id, name: x.name, email: x.email, role: x.role?.name ?? null, hasAccess: ids.has(x.id) })) } });
+}));
+
+campaignsRouter.put('/campaigns/:id/access', route(async (req, res) => {
+  const u = currentUser(req);
+  assertSuperAdmin(u);
+  const c = await loadCampaign(u, intParam(req.params.id));
+  const b = z.object({ locked: z.boolean(), userIds: z.array(z.number().int().positive()).max(1000) }).parse(req.body);
+  const valid = (await prisma.user.findMany({ where: { id: { in: uniq(b.userIds) }, active: true, kind: { not: 'CLIENT' } }, select: { id: true } })).map((x) => x.id);
+  const before = new Set((await prisma.campaignAccess.findMany({ where: { campaignId: c.id }, select: { userId: true } })).map((g) => g.userId));
+  await prisma.$transaction(async (tx) => {
+    await tx.salesCampaign.update({ where: { id: c.id }, data: { locked: b.locked } });
+    await tx.campaignAccess.deleteMany({ where: { campaignId: c.id, userId: { notIn: valid } } });
+    const added = valid.filter((id) => !before.has(id));
+    if (added.length) await tx.campaignAccess.createMany({ data: added.map((userId) => ({ campaignId: c.id, userId })), skipDuplicates: true });
+    await audit(tx, u.id, 'campaigns.access', 'sales-campaigns', c.id, { locked: b.locked, userIds: valid }, req.ip);
+  });
+  const added = valid.filter((id) => !before.has(id) && id !== u.id);
+  if (b.locked && added.length) await notify({ userIds: added, type: 'campaign.access', title: `Campaign access: ${c.name}`, body: `${u.name} gave you access to the locked campaign ${c.code}.`, entityType: 'sales-campaigns', entityId: c.id, link: `/campaigns/${c.id}` });
+  res.json({ data: { locked: b.locked, users: valid.length } });
+}));
+
+// ------------------------------------------------------------------ package proposals (Packages & scripts tab)
+const canManageProposals = (u: AuthUser) => u.kind !== 'CLIENT' && (u.isAdmin || can(u, 'campaigns.manage'));
+function assertManageProposals(u: AuthUser) { if (!canManageProposals(u)) throw forbidden('Only campaign managers and super admins can change package proposals.'); }
+
+/** File access for proposal documents: campaign viewers read; campaign managers upload/delete. */
+export async function canAccessCampaignProposal(u: AuthUser, id: number, write = false): Promise<boolean> {
+  if (u.kind === 'CLIENT' || !can(u, 'campaigns.view') || (write && !canManageProposals(u))) return false;
+  const pr = await prisma.campaignProposal.findUnique({ where: { id }, select: { campaign: { select: { id: true, locked: true, ownerId: true } } } });
+  return !!pr && canOpenCampaign(u, pr.campaign);
+}
+
+async function loadProposal(u: AuthUser, id: number) {
+  const pr = await prisma.campaignProposal.findUnique({ where: { id } });
+  if (!pr) throw notFound('Proposal not found.');
+  await loadCampaign(u, pr.campaignId);
+  return pr;
+}
+
+campaignsRouter.get('/campaigns/:id/proposals', route(async (req, res) => {
+  const u = currentUser(req);
+  assertCan(u, 'campaigns.view');
+  const c = await loadCampaign(u, intParam(req.params.id));
+  const rows = await prisma.campaignProposal.findMany({ where: { campaignId: c.id }, orderBy: [{ position: 'asc' }, { createdAt: 'desc' }] });
+  const [files, pkgs] = await Promise.all([
+    rows.length ? prisma.fileObject.findMany({ where: { entityType: 'campaign_proposal', entityId: { in: rows.map((r) => r.id) }, deletedAt: null }, select: { id: true, entityId: true, filename: true, mime: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: 'asc' } }) : [],
+    prisma.servicePackage.findMany({ where: { id: { in: rows.map((r) => r.packageId).filter((x): x is number => !!x) } }, select: { id: true, name: true, code: true } }),
+  ]);
+  const names = await userNames(rows.map((r) => r.createdById));
+  res.json({ data: rows.map((r) => ({ ...r, createdBy: r.createdById ? names[r.createdById] ?? null : null, package: pkgs.find((p) => p.id === r.packageId) ?? null, files: files.filter((f) => f.entityId === r.id) })), canManage: canManageProposals(u) });
+}));
+
+const proposalBody = z.object({ title: z.string().trim().min(2).max(190), description: z.string().max(8000).nullish(), packageId: z.number().int().positive().nullish(), position: z.number().int().min(0).max(9999).optional() });
+
+campaignsRouter.post('/campaigns/:id/proposals', route(async (req, res) => {
+  const u = currentUser(req);
+  assertManageProposals(u);
+  const c = await loadCampaign(u, intParam(req.params.id));
+  const b = proposalBody.parse(req.body);
+  const pr = await prisma.campaignProposal.create({ data: { campaignId: c.id, title: b.title, description: b.description || null, packageId: b.packageId ?? null, position: b.position ?? 0, createdById: u.id } });
+  await audit(prisma, u.id, 'campaigns.proposal_created', 'sales-campaigns', c.id, { proposalId: pr.id, title: pr.title }, req.ip);
+  res.status(201).json({ data: pr });
+}));
+
+campaignsRouter.put('/campaign-proposals/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  assertManageProposals(u);
+  const pr = await loadProposal(u, intParam(req.params.id));
+  const b = proposalBody.parse(req.body);
+  const saved = await prisma.campaignProposal.update({ where: { id: pr.id }, data: { title: b.title, description: b.description || null, packageId: b.packageId ?? null, ...(b.position !== undefined ? { position: b.position } : {}) } });
+  await audit(prisma, u.id, 'campaigns.proposal_updated', 'sales-campaigns', pr.campaignId, { proposalId: pr.id, title: saved.title }, req.ip);
+  res.json({ data: saved });
+}));
+
+campaignsRouter.delete('/campaign-proposals/:id', route(async (req, res) => {
+  const u = currentUser(req);
+  assertManageProposals(u);
+  const pr = await loadProposal(u, intParam(req.params.id));
+  await prisma.$transaction(async (tx) => {
+    await tx.fileObject.updateMany({ where: { entityType: 'campaign_proposal', entityId: pr.id, deletedAt: null }, data: { deletedAt: new Date() } });
+    await tx.campaignProposal.delete({ where: { id: pr.id } });
+    await audit(tx, u.id, 'campaigns.proposal_deleted', 'sales-campaigns', pr.campaignId, { proposalId: pr.id, title: pr.title }, req.ip);
+  });
+  res.status(204).end();
+}));

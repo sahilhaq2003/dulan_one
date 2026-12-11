@@ -16,6 +16,7 @@ import { audit } from '../../lib/services.js';
 import { AuthUser, currentUser, can } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { canAccessTrial } from '../campaigns/service.js';
+import { canAccessCampaignProposal } from '../campaigns/router.js';
 import { canAccessResearchFile, canAccessResearchDocument } from '../research/router.js';
 import { canAccessSubscriptionFile } from '../crm/serviceCycles.js';
 
@@ -75,6 +76,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
   // Service cycle agreements (client profile → Services).
   if (entityType === 'subscription') return !!entityId && canAccessSubscriptionFile(u, entityId, write);
+  // Campaign package proposals (Packages & scripts tab).
+  if (entityType === 'campaign_proposal') return !!entityId && canAccessCampaignProposal(u, entityId, write);
   // 14-day trial: signed agreement, payment proof, reports and closure evidence.
   if (entityType === 'trial') return !!entityId && canAccessTrial(u, entityId, write);
   // Research documents: uploader and super admins manage; the assignee views.
@@ -106,9 +109,12 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
 export const filesRouter = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: env.MAX_UPLOAD_MB * 1024 * 1024, files: 10 } });
 
+/** Record types that may hold HTML files (package proposals). */
+const HTML_ENTITIES = new Set(['campaign_proposal']);
+
 export async function saveFile(u: AuthUser, file: { buffer: Buffer; originalname: string }, entityType: string, entityId: number | null, opts: { folderId?: number | null; visibility?: string } = {}) {
   const filename = safeFilename(file.originalname);
-  const mime = sniffUpload(file.buffer, filename);
+  const mime = sniffUpload(file.buffer, filename, { allowHtml: HTML_ENTITIES.has(entityType) });
   if (!mime) throw badRequest(`"${filename}" is not an allowed file type (images, PDF, MP4/WebM video, Office documents, CSV/TXT).`);
   const key = `${entityType}/${new Date().toISOString().slice(0, 7)}/${randomToken(24)}`;
   await (await storage()).put(key, file.buffer, mime);
