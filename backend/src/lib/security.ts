@@ -81,6 +81,11 @@ const SIGNATURES: { mime: string; ext: string[]; test: (b: Buffer) => boolean }[
   { mime: 'video/mp4', ext: ['mp4', 'm4v', 'mov'], test: (b) => b.subarray(4, 8).toString('ascii') === 'ftyp' },
   { mime: 'video/webm', ext: ['webm'], test: (b) => b.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) },
   { mime: 'application/zip', ext: ['zip', 'docx', 'xlsx', 'pptx'], test: (b) => b[0] === 0x50 && b[1] === 0x4b && (b[2] === 3 || b[2] === 5 || b[2] === 7) },
+  // Call recordings (sales calls).
+  { mime: 'audio/mp4', ext: ['m4a'], test: (b) => b.subarray(4, 8).toString('ascii') === 'ftyp' },
+  { mime: 'audio/mpeg', ext: ['mp3'], test: (b) => b.subarray(0, 3).toString('ascii') === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) },
+  { mime: 'audio/wav', ext: ['wav'], test: (b) => b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WAVE' },
+  { mime: 'audio/ogg', ext: ['ogg', 'opus'], test: (b) => b.subarray(0, 4).toString('ascii') === 'OggS' },
   { mime: 'text/csv', ext: ['csv', 'txt'], test: (b) => isPlainText(b) },
 ];
 function isPlainText(b: Buffer): boolean {

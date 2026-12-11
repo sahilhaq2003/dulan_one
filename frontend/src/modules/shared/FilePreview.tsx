@@ -7,7 +7,7 @@ import { Button } from '@/components/ui';
 
 const EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', html: 'text/html', htm: 'text/html',
+  mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', html: 'text/html', htm: 'text/html', mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
 };
 const isGeneric = (m?: string) => !m || m === 'application/octet-stream' || m === 'binary/octet-stream';
 function sniffMime(blobType: string, known?: string, name?: string): string {
@@ -53,6 +53,7 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
   const isVideo = mime.startsWith('video/');
   // HTML proposals render in a sandbox with no scripts, forms or same-origin access.
   const isHtml = mime.startsWith('text/html');
+  const isAudio = mime.startsWith('audio/');
   const save = () => { if (target) download(target.path, target.query).catch((e) => toast.error((e as Error).message)); };
 
   return (
@@ -77,6 +78,8 @@ export function FilePreview({ target, onClose }: { target: PreviewTarget | null;
               <iframe src={url} title={target?.title ?? 'Preview'} className="h-full w-full border-0 bg-white" />
             ) : isHtml ? (
               <iframe src={url} sandbox="" referrerPolicy="no-referrer" title={target?.title ?? 'Preview'} className="h-full w-full border-0 bg-white" />
+            ) : isAudio ? (
+              <div className="flex h-full items-center justify-center p-6"><audio src={url} controls className="w-full max-w-xl" /></div>
             ) : isImage ? (
               <div className="flex h-full items-center justify-center overflow-auto p-4"><img src={url} alt={target?.title ?? ''} className="max-h-full max-w-full rounded-md object-contain shadow" /></div>
             ) : isVideo ? (

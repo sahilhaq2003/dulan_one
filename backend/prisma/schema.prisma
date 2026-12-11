@@ -1244,6 +1244,9 @@ model SalesCall {
   followUpDate     DateTime? @db.Date
   remarks          String?   @db.Text
   data             Json?
+  // Call recording kept on OneDrive: link and the caller's confirmation that it was uploaded.
+  recordingUrl       String?   @db.VarChar(500)
+  recordingConfirmed Boolean   @default(false)
   createdAt        DateTime  @default(now())
   user             User      @relation(fields: [userId], references: [id])
   lead             Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)

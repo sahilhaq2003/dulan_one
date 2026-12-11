@@ -880,6 +880,8 @@ CREATE TABLE `sales_calls` (
   `followUpDate` DATE NULL,
   `remarks` TEXT NULL,
   `data` JSON NULL,
+  `recordingUrl` VARCHAR(500) NULL,
+  `recordingConfirmed` BOOLEAN NOT NULL DEFAULT false,
   `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
   INDEX `sales_calls_userId_callAt_idx`(`userId`, `callAt`)

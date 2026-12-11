@@ -5,13 +5,13 @@
  * and the full activity timeline. Email (research team) and call (outbound
  * team) activities are recorded here in one shared history.
  */
-import { ReactNode, useState } from 'react';
+import { ReactNode, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, Gauge, Mail, Pencil, Phone, PhoneCall, Plus, Repeat, ShieldCheck, Target, Trash2, User } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChevronDown, ExternalLink, Gauge, Mail, Paperclip, Pencil, Phone, PhoneCall, Plus, Repeat, ShieldCheck, Target, Trash2, User } from 'lucide-react';
 import { RESOURCE_MAP, PROBABILITY_GUIDE } from '@dulan/domain';
-import { get, post, put, del } from '@/lib/api';
+import { api, get, post, put, del } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Badge, Button, Card, Confirm, ErrorState, Field, Input, Modal, PageHeader, Select, Skeleton, TabsBar, TabPanel, Textarea, statusTone } from '@/components/ui';
 import { ResourceForm, RefSelect } from '@/modules/resources/ResourceForm';
@@ -140,6 +140,11 @@ export function LeadProfile() {
                 {c.objections && <p><b>Objections:</b> {c.objections}</p>}{c.followUpDate && <p><b>Next follow-up:</b> {fmtDate(c.followUpDate)}</p>}
                 {(c.remarks ?? c.notes) && <p className="sm:col-span-2"><b>Remarks:</b> {c.remarks ?? c.notes}</p>}
               </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                {c.recordingConfirmed ? <Badge tone="success"><CheckCircle2 className="mr-1 h-3 w-3" aria-hidden />Recording on OneDrive</Badge> : <Badge tone="warning">Recording not confirmed</Badge>}
+                {c.recordingUrl && <a href={c.recordingUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline"><ExternalLink className="h-3.5 w-3.5" />Open recording</a>}
+                {(c.files ?? []).map((f: any) => <FileChip key={f.id} f={f} />)}
+              </div>
             </article>
           ))}</div>}
           <Confirm open={!!removeCall} onOpenChange={(o) => !o && setRemoveCall(null)} danger confirmLabel="Delete" title="Delete this call record?" body="The call is removed from the lead history. A copy stays in the Activity Log."
@@ -248,12 +253,21 @@ function RequirementsCard({ lead, canEdit, onDone }: { lead: any; canEdit: boole
 }
 
 function CallDialog({ open, onOpenChange, lead, outcomes, onDone }: { open: boolean; onOpenChange: (o: boolean) => void; lead: any; outcomes: string[]; onDone: () => void }) {
-  const [f, setF] = useState({ callAt: toLocalInput(new Date().toISOString()), contactPerson: lead.contactPerson ?? '', duration: '5', outcome: 'Answered', customerResponse: '', requirements: '', objections: '', followUpDate: '', remarks: '' });
+  const [f, setF] = useState({ callAt: toLocalInput(new Date().toISOString()), contactPerson: lead.contactPerson ?? '', duration: '5', outcome: 'Answered', customerResponse: '', requirements: '', objections: '', followUpDate: '', remarks: '', recordingUrl: '', recordingConfirmed: false });
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   return (
     <Modal open={open} onOpenChange={onOpenChange} title="Add call activity" wide footer={<><Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button><Button loading={busy} onClick={async () => {
       setBusy(true);
-      try { await post(`/sales/leads/${lead.id}/calls`, { ...f, callAt: fromLocalInput(f.callAt), duration: Number(f.duration) || 0, contactPerson: f.contactPerson || null, customerResponse: f.customerResponse || null, requirements: f.requirements || null, objections: f.objections || null, followUpDate: f.followUpDate || null, remarks: f.remarks || null }); toast.success('Call recorded'); onDone(); }
+      try {
+        const saved = await post<{ data: { id: number } }>(`/sales/leads/${lead.id}/calls`, { ...f, callAt: fromLocalInput(f.callAt), duration: Number(f.duration) || 0, contactPerson: f.contactPerson || null, customerResponse: f.customerResponse || null, requirements: f.requirements || null, objections: f.objections || null, followUpDate: f.followUpDate || null, remarks: f.remarks || null, recordingUrl: f.recordingUrl.trim() || null });
+        if (files.length) {
+          const fd = new FormData(); fd.set('entityType', 'sales_call'); fd.set('entityId', String(saved.data.id)); files.forEach((x) => fd.append('files', x));
+          try { await api('/files', { method: 'POST', body: fd }); } catch (e) { toast.error(`Call recorded, but the attachments failed: ${(e as Error).message}`); onDone(); return; }
+        }
+        toast.success(files.length ? `Call recorded with ${files.length} attachment(s)` : 'Call recorded'); setFiles([]); onDone();
+      }
       catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
     }}>Save call</Button></>}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -266,6 +280,20 @@ function CallDialog({ open, onOpenChange, lead, outcomes, onDone }: { open: bool
         <Field label="Customer objections"><Textarea value={f.objections} onChange={(e) => setF({ ...f, objections: e.target.value })} className="min-h-[60px]" /></Field>
         <Field label="Next follow-up date"><Input type="date" value={f.followUpDate} min={today()} onChange={(e) => setF({ ...f, followUpDate: e.target.value })} /></Field>
         <Field label="Remarks"><Input value={f.remarks} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></Field>
+        <div className="sm:col-span-2"><Field label="Screenshots & call recordings" help="Call duration screenshots, call recordings (MP3, M4A, WAV, OGG) or other evidence — up to 10 files">
+          <div>
+            <input ref={fileInput} type="file" multiple accept="image/*,audio/*,video/mp4,.pdf,.m4a,.mp3,.wav,.ogg" className="sr-only" onChange={(e) => { setFiles([...files, ...Array.from(e.target.files ?? [])].slice(0, 10)); if (fileInput.current) fileInput.current.value = ''; }} />
+            <Button type="button" variant="outline" size="sm" onClick={() => fileInput.current?.click()}><Paperclip className="h-4 w-4" />Add attachments</Button>
+            {files.length > 0 && <ul className="mt-2 space-y-1">{files.map((x, i) => (
+              <li key={i} className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1 text-sm"><span className="truncate">{x.name} <span className="text-xs text-subtle">{x.size >= 1048576 ? `${(x.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(x.size / 1024))} KB`}</span></span><button type="button" className="text-subtle hover:text-danger" aria-label={`Remove ${x.name}`} onClick={() => setFiles(files.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" /></button></li>
+            ))}</ul>}
+          </div>
+        </Field></div>
+        <div className="sm:col-span-2"><Field label="OneDrive recording link" help="Paste the OneDrive link to the call recording"><Input type="url" placeholder="https://…sharepoint.com/… or https://1drv.ms/…" value={f.recordingUrl} onChange={(e) => setF({ ...f, recordingUrl: e.target.value })} /></Field></div>
+        <label className={cn('flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm sm:col-span-2', f.recordingConfirmed ? 'border-success/50 bg-success/5' : 'border-border')}>
+          <input type="checkbox" className="mt-0.5 h-4 w-4" checked={f.recordingConfirmed} onChange={(e) => setF({ ...f, recordingConfirmed: e.target.checked })} />
+          <span><b>I have added the call recording to OneDrive</b><span className="block text-xs text-subtle">Tick to confirm the recording of this call is saved in the OneDrive folder.</span></span>
+        </label>
       </div>
     </Modal>
   );

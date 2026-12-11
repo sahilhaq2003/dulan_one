@@ -17,6 +17,7 @@ import { AuthUser, currentUser, can } from '../../middleware/auth.js';
 import { resourceDef, scopeWhere } from '../resources/router.js';
 import { canAccessTrial } from '../campaigns/service.js';
 import { canAccessCampaignProposal } from '../campaigns/router.js';
+import { canAccessSalesCall } from '../pipeline/router.js';
 import { canAccessResearchFile, canAccessResearchDocument } from '../research/router.js';
 import { canAccessSubscriptionFile } from '../crm/serviceCycles.js';
 
@@ -76,6 +77,8 @@ export async function canAccessEntity(u: AuthUser, entityType: string, entityId:
   if (entityType === 'cheque') return can(u, 'finance.cheques.manage');
   // Service cycle agreements (client profile → Services).
   if (entityType === 'subscription') return !!entityId && canAccessSubscriptionFile(u, entityId, write);
+  // Sales call evidence: call duration screenshots and recordings.
+  if (entityType === 'sales_call') return !!entityId && canAccessSalesCall(u, entityId, write);
   // Campaign package proposals (Packages & scripts tab).
   if (entityType === 'campaign_proposal') return !!entityId && canAccessCampaignProposal(u, entityId, write);
   // 14-day trial: signed agreement, payment proof, reports and closure evidence.
@@ -115,7 +118,7 @@ const HTML_ENTITIES = new Set(['campaign_proposal']);
 export async function saveFile(u: AuthUser, file: { buffer: Buffer; originalname: string }, entityType: string, entityId: number | null, opts: { folderId?: number | null; visibility?: string } = {}) {
   const filename = safeFilename(file.originalname);
   const mime = sniffUpload(file.buffer, filename, { allowHtml: HTML_ENTITIES.has(entityType) });
-  if (!mime) throw badRequest(`"${filename}" is not an allowed file type (images, PDF, MP4/WebM video, Office documents, CSV/TXT).`);
+  if (!mime) throw badRequest(`"${filename}" is not an allowed file type (images, PDF, MP4/WebM video, MP3/M4A/WAV/OGG audio, Office documents, CSV/TXT).`);
   const key = `${entityType}/${new Date().toISOString().slice(0, 7)}/${randomToken(24)}`;
   await (await storage()).put(key, file.buffer, mime);
   return prisma.fileObject.create({ data: { entityType, entityId, folderId: opts.folderId ?? null, filename, storageKey: key, storage: env.STORAGE_DRIVER, mime, sizeBytes: file.buffer.length, sha256: sha256(file.buffer), visibility: opts.visibility ?? 'internal', uploadedById: u.id } });

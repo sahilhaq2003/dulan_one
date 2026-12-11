@@ -43,9 +43,10 @@ pipelineRouter.get('/sales/leads/:id/profile', route(async (req, res) => {
     prisma.pipelineStage.findMany({ orderBy: { position: 'asc' } }),
     lead.campaignId ? prisma.salesCampaign.findUnique({ where: { id: lead.campaignId }, select: { id: true, name: true } }) : null,
   ]);
-  const [emailFiles, researchFiles] = await Promise.all([
+  const [emailFiles, researchFiles, callFiles] = await Promise.all([
     prisma.fileObject.findMany({ where: { entityType: 'email_activity', entityId: { in: emails.map((e) => e.id) }, deletedAt: null }, select: { id: true, entityId: true, filename: true, sizeBytes: true } }),
     research ? prisma.fileObject.findMany({ where: { entityType: 'lead_research', entityId: research.id, deletedAt: null }, select: { id: true, filename: true, sizeBytes: true, createdAt: true } }) : [],
+    calls.length ? prisma.fileObject.findMany({ where: { entityType: 'sales_call', entityId: { in: calls.map((c) => c.id) }, deletedAt: null }, select: { id: true, entityId: true, filename: true, mime: true, sizeBytes: true } }) : [],
   ]);
   const names = await userNames([lead.ownerId, lead.approvedById, research?.researcherId, ...emails.map((e) => e.userId), ...calls.map((c) => c.userId), ...meetings.map((m) => m.organizerId), ...probability.map((p) => p.userId), ...timeline.map((t) => t.userId)]);
   const owner = lead.ownerId === u.id;
@@ -55,7 +56,7 @@ pipelineRouter.get('/sales/leads/:id/profile', route(async (req, res) => {
       lead: { ...lead, nextFollowUpAt: lead.nextFollowUpAt }, stages, campaign, names,
       research: research ? { ...research, files: researchFiles } : null,
       emails: emails.map((e) => ({ ...e, user: e.userId ? names[e.userId] : null, files: emailFiles.filter((f) => f.entityId === e.id) })),
-      calls: calls.map((c) => ({ ...c, user: names[c.userId] ?? null })),
+      calls: calls.map((c) => ({ ...c, user: names[c.userId] ?? null, files: callFiles.filter((f) => f.entityId === c.id) })),
       meetings: meetings.map((m) => ({ ...m, organizer: names[m.organizerId] ?? null })),
       proposals, probability: probability.map((p) => ({ ...p, user: p.userId ? names[p.userId] : null })),
       timeline: timeline.map((t) => ({ id: t.id, at: t.createdAt, kind: t.kind, body: t.body, user: t.userId ? names[t.userId] : 'System' })),
@@ -126,19 +127,31 @@ pipelineRouter.delete('/sales/leads/:id/calls/:callId', route(async (req, res) =
 const callSchema = z.object({
   callAt: z.string().datetime({ offset: true }), contactPerson: z.string().max(190).nullish(), duration: z.number().int().min(0).max(600).default(0), outcome: z.enum(CALL_OUTCOMES),
   customerResponse: z.string().max(4000).nullish(), requirements: z.string().max(4000).nullish(), objections: z.string().max(4000).nullish(), followUpDate: isoDate.nullish(), remarks: z.string().max(4000).nullish(),
+  recordingUrl: z.union([z.literal(''), z.string().trim().max(500).url('Enter the full OneDrive link (https://…).').refine((v) => v.toLowerCase().startsWith('https://'), 'The recording link must start with https://')]).nullish(),
+  recordingConfirmed: z.boolean().default(false),
 });
+
+/** File access for call evidence: anyone who can see the lead views; the caller, a sales reviewer or an admin changes. */
+export async function canAccessSalesCall(u: AuthUser, id: number, write = false): Promise<boolean> {
+  if (u.kind === 'CLIENT') return false;
+  const c = await prisma.salesCall.findUnique({ where: { id }, select: { userId: true, leadId: true } });
+  if (!c?.leadId) return !!c && (c.userId === u.id || u.isAdmin);
+  const perm = write ? 'leads.edit' : 'leads.view';
+  if (!can(u, perm) || !(await prisma.lead.findFirst({ where: { AND: [{ id: c.leadId }, scopeWhere(leadDef, u, perm)] }, select: { id: true } }))) return false;
+  return !write || c.userId === u.id || u.isAdmin || can(u, 'sales.calls.review');
+}
 pipelineRouter.post('/sales/leads/:id/calls', route(async (req, res) => {
   const u = currentUser(req);
   const lead = await scopedLead(u, intParam(req.params.id), 'leads.edit');
   const b = callSchema.parse(req.body);
   if (new Date(b.callAt).getTime() > Date.now() + 5 * 60_000) throw badRequest('The call time cannot be in the future.');
   const call = await prisma.$transaction(async (tx) => {
-    const row = await tx.salesCall.create({ data: { leadId: lead.id, userId: u.id, callAt: new Date(b.callAt), duration: b.duration, outcome: b.outcome, contactPerson: b.contactPerson, customerResponse: b.customerResponse, requirements: b.requirements, objections: b.objections, followUpDate: b.followUpDate ? dateOnly(b.followUpDate) : null, remarks: b.remarks, notes: [b.customerResponse, b.remarks].filter(Boolean).join(' — ') || null } });
+    const row = await tx.salesCall.create({ data: { leadId: lead.id, userId: u.id, callAt: new Date(b.callAt), duration: b.duration, outcome: b.outcome, contactPerson: b.contactPerson, customerResponse: b.customerResponse, requirements: b.requirements, objections: b.objections, followUpDate: b.followUpDate ? dateOnly(b.followUpDate) : null, remarks: b.remarks, recordingUrl: b.recordingUrl || null, recordingConfirmed: b.recordingConfirmed, notes: [b.customerResponse, b.remarks].filter(Boolean).join(' — ') || null } });
     const data: Prisma.LeadUpdateInput = { lastCallAt: new Date(b.callAt), lastCallOutcome: b.outcome };
     if (b.followUpDate) data.nextFollowUpAt = dateOnly(b.followUpDate);
     if (b.requirements?.trim()) data.requirements = [lead.requirements, `${ymd(new Date(b.callAt))}: ${b.requirements}`].filter(Boolean).join('\n');
     await tx.lead.update({ where: { id: lead.id }, data });
-    await activity(tx, 'lead', lead.id, u.id, `Call (${b.duration} min) — ${b.outcome}${b.contactPerson ? ` with ${b.contactPerson}` : ''}${b.customerResponse ? `: ${b.customerResponse}` : ''}${b.objections ? ` · Objections: ${b.objections}` : ''}`, 'call', { salesCallId: row.id });
+    await activity(tx, 'lead', lead.id, u.id, `Call (${b.duration} min) — ${b.outcome}${b.contactPerson ? ` with ${b.contactPerson}` : ''}${b.customerResponse ? `: ${b.customerResponse}` : ''}${b.objections ? ` · Objections: ${b.objections}` : ''}${b.recordingConfirmed ? ' · Recording added to OneDrive' : ''}`, 'call', { salesCallId: row.id });
     return row;
   });
   res.status(201).json({ data: call });
