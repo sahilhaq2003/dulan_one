@@ -252,9 +252,23 @@ timeRouter.post('/time/attendance/:action', route(async (req, res) => {
 
 timeRouter.get('/time/attendance', route(async (req, res) => {
   const u = currentUser(req);
-  const q = z.object({ from: z.string(), to: z.string(), userId: z.coerce.number().int().optional() }).parse(req.query);
+  const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+  const q = z.object({
+    from: day, to: day, userId: z.coerce.number().int().optional(), departmentId: z.coerce.number().int().optional(),
+    status: z.enum(['open', 'closed', 'auto', 'manual']).optional(), source: z.string().max(20).optional(),
+  }).parse(req.query);
+  if (q.to < q.from) throw badRequest('The end date must be on or after the start date.');
   if (q.userId && q.userId !== u.id && !can(u, 'attendance.manage')) await assertCanSeeUserTime(u, q.userId);
-  const rows = await prisma.attendanceRecord.findMany({ where: { userId: q.userId ?? (can(u, 'attendance.manage') ? undefined : u.id), workDate: { gte: dateOnly(q.from), lte: dateOnly(q.to) } }, include: { user: { select: { id: true, name: true } }, breaks: true }, orderBy: { clockInAt: 'desc' }, take: 2000 });
+  const manage = can(u, 'attendance.manage');
+  const statusWhere = q.status === 'open' ? { clockOutAt: null } : q.status === 'closed' ? { clockOutAt: { not: null } } : q.status === 'auto' ? { autoClockedOut: true } : q.status === 'manual' ? { clockOutAt: { not: null }, autoClockedOut: false } : {};
+  const rows = await prisma.attendanceRecord.findMany({
+    where: {
+      userId: q.userId ?? (manage ? undefined : u.id), workDate: { gte: dateOnly(q.from), lte: dateOnly(q.to) },
+      ...(manage && q.departmentId ? { user: { employee: { departmentId: q.departmentId } } } : {}),
+      ...(q.source ? { source: q.source } : {}), ...statusWhere,
+    },
+    include: { user: { select: { id: true, name: true, employee: { select: { department: { select: { id: true, name: true } } } } } }, breaks: true }, orderBy: { clockInAt: 'desc' }, take: 5000,
+  });
   res.json({ data: rows });
 }));
 

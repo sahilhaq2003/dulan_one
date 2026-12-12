@@ -155,15 +155,60 @@ export function workedMinutes(r: { clockInAt: string; clockOutAt?: string | null
   return Math.max(0, Math.floor((end - new Date(r.clockInAt).getTime() - breakMs) / 60_000));
 }
 
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const PERIODS: Record<string, string> = {
+  today: 'Today', yesterday: 'Yesterday', thisWeek: 'This week', lastWeek: 'Last week', last7: 'Last 7 days', thisMonth: 'This month', lastMonth: 'Last month',
+  last30: 'Last 30 days', last90: 'Last 90 days', thisYear: 'This year', lastYear: 'Last year', month: 'Specific month…', year: 'Specific year…', custom: 'Custom range…',
+};
+const lastDayOfMonth = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Resolves a period filter to an inclusive from/to range of Colombo dates plus a human label. */
+export function attendanceRange(f: { period: string; month: number; year: number; from: string; to: string }, t = today()): { from: string; to: string; label: string } {
+  const [ty, tm] = [Number(t.slice(0, 4)), Number(t.slice(5, 7))];
+  const monday = addDays(t, 1 - (((new Date(`${t}T00:00:00Z`).getUTCDay() + 6) % 7) + 1));
+  const monthRange = (y: number, m: number) => ({ from: `${y}-${pad(m)}-01`, to: `${y}-${pad(m)}-${pad(lastDayOfMonth(y, m))}`, label: `${MONTHS[m - 1]} ${y}` });
+  switch (f.period) {
+    case 'today': return { from: t, to: t, label: 'Today' };
+    case 'yesterday': return { from: addDays(t, -1), to: addDays(t, -1), label: 'Yesterday' };
+    case 'thisWeek': return { from: monday, to: t, label: 'This week' };
+    case 'lastWeek': return { from: addDays(monday, -7), to: addDays(monday, -1), label: 'Last week' };
+    case 'last7': return { from: addDays(t, -6), to: t, label: 'Last 7 days' };
+    case 'thisMonth': return { ...monthRange(ty, tm), to: t };
+    case 'lastMonth': return tm === 1 ? monthRange(ty - 1, 12) : monthRange(ty, tm - 1);
+    case 'last90': return { from: addDays(t, -89), to: t, label: 'Last 90 days' };
+    case 'thisYear': return { from: `${ty}-01-01`, to: t, label: String(ty) };
+    case 'lastYear': return { from: `${ty - 1}-01-01`, to: `${ty - 1}-12-31`, label: String(ty - 1) };
+    case 'month': return monthRange(f.year, f.month);
+    case 'year': return { from: `${f.year}-01-01`, to: `${f.year}-12-31`, label: String(f.year) };
+    case 'custom': return f.from && f.to && f.from <= f.to ? { from: f.from, to: f.to, label: `${fmtDate(f.from)} – ${fmtDate(f.to)}` } : { from: addDays(t, -29), to: t, label: 'Last 30 days' };
+    default: return { from: addDays(t, -29), to: t, label: 'Last 30 days' };
+  }
+}
+
 export function AttendancePage() {
   const { can } = useAuth();
   const qc = useQueryClient();
+  const manage = can('attendance.manage');
+  const teamView = manage || can('time.view_team');
   const todayQ = useQuery({ queryKey: ['attendance-today'], queryFn: () => get<{ data: any }>('/time/attendance/today'), refetchInterval: 60_000 });
-  const range = { from: addDays(today(), -30), to: today() };
-  const list = useQuery({ queryKey: ['attendance', range], queryFn: () => get<{ data: any[] }>('/time/attendance', range) });
+  const t0 = today();
+  const blank = { period: 'last30', month: Number(t0.slice(5, 7)), year: Number(t0.slice(0, 4)), from: addDays(t0, -29), to: t0, userId: null as number | null, departmentId: null as number | null, status: '', source: '', search: '' };
+  const [f, setF] = useState(blank);
+  const set = (p: Partial<typeof blank>) => setF((x) => ({ ...x, ...p }));
+  const r = attendanceRange(f);
+  const params: Record<string, string | number> = { from: r.from, to: r.to };
+  if (f.userId) params.userId = f.userId;
+  if (f.departmentId) params.departmentId = f.departmentId;
+  if (f.status) params.status = f.status;
+  if (f.source) params.source = f.source;
+  const list = useQuery({ queryKey: ['attendance', params], queryFn: () => get<{ data: any[] }>('/time/attendance', params) });
   const a = todayQ.data?.data;
   const openBreak = a?.breaks?.find((b: any) => !b.endedAt);
-  const rows = list.data?.data ?? [];
+  const term = f.search.trim().toLowerCase();
+  const rows = (list.data?.data ?? []).filter((x) => !term || x.user.name.toLowerCase().includes(term) || (x.user.employee?.department?.name ?? '').toLowerCase().includes(term));
+  const years = Array.from({ length: 8 }, (_, i) => Number(t0.slice(0, 4)) - i);
+  const filtered = f.period !== 'last30' || f.userId || f.departmentId || f.status || f.source || f.search;
   const totals = Object.values(rows.reduce<Record<number, { id: number; name: string; minutes: number; days: Set<string> }>>((m, r) => {
     const t = (m[r.user.id] ??= { id: r.user.id, name: r.user.name, minutes: 0, days: new Set() });
     t.minutes += workedMinutes(r); t.days.add(String(r.workDate).slice(0, 10));
@@ -173,7 +218,7 @@ export function AttendancePage() {
   const act = async (x: string) => { try { await post(`/time/attendance/${x}`); qc.invalidateQueries({ queryKey: ['attendance-today'] }); qc.invalidateQueries({ queryKey: ['attendance'] }); qc.invalidateQueries({ queryKey: ['me-dashboard'] }); } catch (e) { toast.error((e as Error).message); } };
   return (
     <div className="space-y-4">
-      <PageHeader title="Attendance" description={can('attendance.manage') ? 'All employees (last 30 days)' : 'Your attendance (last 30 days)'} />
+      <PageHeader title="Attendance" description={`${manage ? 'All employees' : 'Your attendance'} · ${r.label} (${fmtDate(r.from)} – ${fmtDate(r.to)})`} />
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-sm">{a && <span className="mr-2 font-semibold">Worked today: {hours(workedMinutes(a))}</span>}{!a ? 'Not clocked in today.' : a.clockOutAt ? `${a.autoClockedOut ? 'Automatically clocked out' : 'Clocked out'} at ${fmtDateTime(a.clockOutAt)}.` : `Clocked in at ${fmtDateTime(a.clockInAt)}${openBreak ? ' · on a break' : ''}.`}</p>
@@ -184,13 +229,29 @@ export function AttendancePage() {
           </div>
         </div>
       </Card>
+      <Card title="Filters" actions={filtered ? <Button size="sm" variant="ghost" onClick={() => setF(blank)}>Reset filters</Button> : undefined}>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Period"><Select value={f.period} onChange={(e) => set({ period: e.target.value })} aria-label="Period">{Object.entries(PERIODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+          {f.period === 'month' && <Field label="Month"><Select value={f.month} onChange={(e) => set({ month: Number(e.target.value) })} aria-label="Month">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Select></Field>}
+          {(f.period === 'month' || f.period === 'year') && <Field label="Year"><Select value={f.year} onChange={(e) => set({ year: Number(e.target.value) })} aria-label="Year">{years.map((y) => <option key={y} value={y}>{y}</option>)}</Select></Field>}
+          {f.period === 'custom' && <Field label="From"><Input type="date" value={f.from} max={f.to || undefined} onChange={(e) => set({ from: e.target.value })} /></Field>}
+          {f.period === 'custom' && <Field label="To"><Input type="date" value={f.to} min={f.from || undefined} onChange={(e) => set({ to: e.target.value })} /></Field>}
+          {teamView && <Field label="Employee"><RefSelect resource="users" value={f.userId} onChange={(v) => set({ userId: v })} placeholder="All employees" /></Field>}
+          {manage && <Field label="Department"><RefSelect resource="departments" value={f.departmentId} onChange={(v) => set({ departmentId: v })} placeholder="All departments" /></Field>}
+          <Field label="Status"><Select value={f.status} onChange={(e) => set({ status: e.target.value })} aria-label="Status"><option value="">All</option><option value="open">Clocked in (open)</option><option value="closed">Clocked out</option><option value="manual">Clocked out by employee</option><option value="auto">Automatically clocked out</option></Select></Field>
+          <Field label="Source"><Select value={f.source} onChange={(e) => set({ source: e.target.value })} aria-label="Source"><option value="">All</option><option value="web">Web</option><option value="sales_shift">Sales shift (imported)</option></Select></Field>
+          {teamView && <Field label="Search"><Input value={f.search} onChange={(e) => set({ search: e.target.value })} placeholder="Name or department" /></Field>}
+        </div>
+        <p className="mt-2 text-xs text-subtle">{rows.length} record(s) · {fmtDate(r.from)} – {fmtDate(r.to)}{rows.length >= 5000 ? ' · showing the first 5,000; narrow the filters to see the rest' : ''}</p>
+      </Card>
       {totals.length > 0 && (totals.length === 1 ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-          <Kpi label="Worked (30 days)" value={hours(totals[0].minutes)} hint={`${totals[0].days.size} day(s) attended`} />
+          <Kpi label={`Worked (${r.label})`} value={hours(totals[0].minutes)} hint={`${totals[0].days.size} day(s) attended`} />
           <Kpi label="Average per day" value={hours(Math.floor(totals[0].minutes / Math.max(1, totals[0].days.size)))} hint="Excluding breaks" />
+          <Kpi label="Auto clock-outs" value={rows.filter((x) => x.autoClockedOut).length} hint="Idle or end-of-day" />
         </div>
       ) : (
-        <Card title="Worked hours by employee" description={`Last 30 days, excluding breaks · ${hours(allMinutes)} in total`}>
+        <Card title="Worked hours by employee" description={`${r.label}, excluding breaks · ${hours(allMinutes)} in total`}>
           <DataTable rows={totals} columns={[{ key: 'name', header: 'Employee', cell: (t) => t.name }, { key: 'days', header: 'Days attended', align: 'right', cell: (t) => t.days.size }, { key: 'minutes', header: 'Worked hours', align: 'right', cell: (t) => <span className="font-medium tabular">{hours(t.minutes)}</span> }, { key: 'avg', header: 'Average per day', align: 'right', cell: (t) => hours(Math.floor(t.minutes / Math.max(1, t.days.size))) }]} />
         </Card>
       ))}
